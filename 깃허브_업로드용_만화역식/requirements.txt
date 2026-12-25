@@ -1,0 +1,32 @@
+# ==============================================================================
+# 일본어 만화 자동 역식 로컬 웹 앱 - 1~2단계 필수 패키지 목록
+# ==============================================================================
+# [중요] PyTorch(CUDA 12.4 버전)는 아래 명령어로 먼저 설치한 뒤,
+#        `pip install -r requirements.txt`를 실행해 주세요.
+#        (RTX 4080 SUPER에서 GPU 가속을 정상 활성화하기 위함입니다.)
+#
+#   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu124
+# ==============================================================================
+
+# [1단계] 텍스트 영역 탐지 (comic-text-detector ONNX 추론 + GPU 가속)
+onnxruntime-gpu>=1.19.0
+huggingface-hub>=0.23.0
+
+# [1단계] 일본어 만화 OCR (세로쓰기/가로쓰기 대응)
+manga-ocr>=0.1.14
+
+# [1단계] 이미지 처리 및 수치 연산
+opencv-python>=4.9.0
+numpy>=1.26.0
+Pillow>=10.0.0
+
+# [2단계] 원본 글씨 지우기 (LaMa 인페인팅, PyTorch CUDA 가속)
+simple-lama-inpainting>=0.1.2
+
+# [2단계] 문맥 기반 한국어 번역 (Gemini 최신 SDK + Ollama HTTP + .env 로더)
+google-genai>=3.8.0
+python-dotenv>=1.0.0
+requests>=2.31.0
+
+# [웹 UI] 로컬 웹 인터페이스 (Gradio)
+gradio>=4.40.0
