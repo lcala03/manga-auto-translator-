@@ -43,7 +43,16 @@
 
 ## 설치 및 실행 방법 (Windows + NVIDIA GPU 기준)
 
-### 1. Python 3.10 ~ 3.12 가상환경 생성
+### 가장 쉬운 방법: `run_app.bat` 원클릭 자동 설치 & 실행 (추천)
+1. [Python 3.10 ~ 3.12](https://www.python.org/downloads/)가 설치되어 있는지 확인하세요. *(설치 시 `Add Python to PATH` 체크 필수)*
+2. 압축을 푼 폴더에서 **`run_app.bat`을 더블클릭**하세요.
+   - 최초 1회 실행 시 `.venv` 가상환경 생성 → PyTorch(CUDA) → 필수 패키지 설치까지 자동으로 진행됩니다. (약 3~5분 소요, 두 번째 실행부터는 바로 켜집니다.)
+3. 브라우저에 `http://127.0.0.1:7860`이 열리면, 화면 상단에 본인의 [Google AI Studio Gemini API 키](https://aistudio.google.com/apikey)를 입력하거나 로컬 [Ollama](https://ollama.com/)를 선택해 바로 사용하세요.
+
+---
+
+### 수동 설치 방법 (직접 터미널에서 설치하고 싶은 경우)
+#### 1. Python 3.10 ~ 3.12 가상환경 생성
 ```powershell
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
