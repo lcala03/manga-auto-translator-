@@ -17,10 +17,11 @@ transformers>=4.46.0
 huggingface-hub>=0.25.0
 manga-ocr>=0.1.14
 
-# [1~3단계] 이미지 처리, 수치 연산 및 식자 렌더링
+# [1~3단계] 이미지 처리, 수치 연산 및 식자 렌더링 (폰트 글리프 cmap 검사 포함)
 opencv-python>=4.9.0
 numpy>=2.0.2
 Pillow>=11.0.0
+fonttools>=4.50.0
 
 # [2단계] 원본 글씨 지우기 (LaMa 인페인팅, PyTorch CUDA 가속)
 simple-lama-inpainting>=0.1.2

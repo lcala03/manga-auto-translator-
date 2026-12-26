@@ -31,6 +31,7 @@ import numpy as np
 import torch
 import uvicorn
 from fastapi import FastAPI, HTTPException
+from fastapi.staticfiles import StaticFiles
 from PIL import Image
 from pydantic import BaseModel
 
@@ -75,9 +76,346 @@ EDITOR_HTML_PATH = STATIC_DIR / "editor.html"
 _STORE_LOCK = threading.Lock()
 _SESSION_STORE: Dict[str, Dict[str, Any]] = {}
 
-# iframe 저장 성공 시 부모 창의 [편집 결과 새로고침] 버튼을 자동 클릭하는 경량 브리지
+# Gradio Svelte CSS 이후에 주입되는 최우선 흑백 만화책 테마 CSS
+MANGA_THEME_CSS = """
+/* ====== 순수 흑백 만화책(Monochrome Manga Panel & Ink) 테마 ====== */
+:root, .dark, body, body.dark, .gradio-container, .gradio-container.dark {
+  --font: 'Pretendard', -apple-system, BlinkMacSystemFont, 'Malgun Gothic', sans-serif !important;
+  --font-mono: 'Pretendard', monospace !important;
+  --body-background-fill: transparent !important;
+  --background-fill-primary: #ffffff !important;
+  --background-fill-secondary: #f4f4f5 !important;
+  --block-background-fill: rgba(255, 255, 255, 0.94) !important;
+  --panel-background-fill: rgba(255, 255, 255, 0.94) !important;
+  --input-background-fill: #ffffff !important;
+  --body-text-color: #111111 !important;
+  --body-text-color-subdued: #444444 !important;
+  --block-label-text-color: #111111 !important;
+  --block-title-text-color: #111111 !important;
+  --color-accent: #111111 !important;
+  --color-accent-soft: #efefef !important;
+  --border-color-primary: #111111 !important;
+  --border-color-accent: #111111 !important;
+  --block-border-color: #111111 !important;
+  --block-border-width: 2px !important;
+  --block-radius: 4px !important;
+  --container-radius: 4px !important;
+  --button-large-radius: 4px !important;
+  --button-small-radius: 4px !important;
+  --checkbox-background-color: #ffffff !important;
+  --checkbox-background-color-selected: #111111 !important;
+  --checkbox-border-color: #111111 !important;
+  --checkbox-border-color-selected: #111111 !important;
+  --checkbox-label-text-color: #111111 !important;
+  --checkbox-label-background-fill: #ffffff !important;
+  --checkbox-label-background-fill-selected: #111111 !important;
+  --checkbox-label-text-color-selected: #ffffff !important;
+  --slider-color: #111111 !important;
+  --button-primary-background-fill: #111111 !important;
+  --button-primary-background-fill-hover: #ffffff !important;
+  --button-primary-text-color: #ffffff !important;
+  --button-primary-text-color-hover: #111111 !important;
+  --button-primary-border-color: #111111 !important;
+  --button-secondary-background-fill: #ffffff !important;
+  --button-secondary-background-fill-hover: #111111 !important;
+  --button-secondary-text-color: #111111 !important;
+  --button-secondary-text-color-hover: #ffffff !important;
+  --button-secondary-border-color: #111111 !important;
+  --table-even-background-fill: #ffffff !important;
+  --table-odd-background-fill: #f9f9fb !important;
+  --table-row-focus: #ececec !important;
+  --table-border-color: #111111 !important;
+  --code-background-fill: #f0f0f0 !important;
+  --input-border-color: #111111 !important;
+  --shadow-drop: none !important;
+}
+
+/* 1) 파일 업로드/다운로드(gr.File) 테이블 영역 명시적 흰 배경 + 검정 글씨 + 1.5px 테두리 */
+.gradio-container .file-preview,
+.gradio-container table.file-preview,
+.gradio-container .file-preview-holder,
+.gradio-container .file-preview tbody,
+.gradio-container .file-preview tr,
+.gradio-container .file-preview td,
+.gradio-container .file-preview th,
+.gradio-container .file-preview .filename,
+.gradio-container .file-preview a,
+.gradio-container .file-preview td span {
+  background: #ffffff !important;
+  background-color: #ffffff !important;
+  color: #111111 !important;
+}
+.gradio-container table.file-preview,
+.gradio-container .file-preview {
+  border: 1.5px solid #111111 !important;
+  border-radius: 4px !important;
+}
+.gradio-container .file-preview tr:nth-child(even) td {
+  background: #f9f9fb !important;
+  background-color: #f9f9fb !important;
+}
+.gradio-container .file-preview td {
+  border-color: #e4e4e7 !important;
+}
+.gradio-container .file-preview .download,
+.gradio-container .file-preview .download a,
+.gradio-container .file-preview .filesize,
+.gradio-container .file-preview svg {
+  color: #333333 !important;
+  fill: #333333 !important;
+  stroke: #333333 !important;
+}
+
+/* 2) 드롭다운 · 입력창 · 표 편집기(gr.Dataframe) · 마크다운 인라인 코드 통일 */
+.gradio-container ul.options,
+.gradio-container li.item,
+.gradio-container .dropdown-menu,
+.gradio-container .secondary-wrap,
+.gradio-container .table-wrap,
+.gradio-container .table-wrap table,
+.gradio-container .table-wrap thead,
+.gradio-container .table-wrap tbody,
+.gradio-container .table-wrap th,
+.gradio-container .table-wrap td,
+.gradio-container .table-wrap td input,
+.gradio-container .table-wrap .cell-wrap {
+  background: #ffffff !important;
+  background-color: #ffffff !important;
+  color: #111111 !important;
+}
+.gradio-container .table-wrap th {
+  background: #f4f4f5 !important;
+  font-weight: 700 !important;
+}
+.gradio-container li.item:hover,
+.gradio-container li.item.selected {
+  background: #111111 !important;
+  color: #ffffff !important;
+}
+.gradio-container .prose code,
+.gradio-container .prose :not(pre) > code,
+.gradio-container code,
+.gradio-container pre {
+  background: #f0f0f0 !important;
+  background-color: #f0f0f0 !important;
+  color: #111111 !important;
+  border: 1px solid #cccccc !important;
+  border-radius: 3px !important;
+  padding: 1px 5px !important;
+  font-weight: 600 !important;
+}
+
+html, body {
+  margin: 0;
+  padding: 0;
+  min-height: 100vh;
+  background-color: #ffffff !important;
+  background-image:
+    radial-gradient(rgba(17, 17, 17, 0.085) 1px, transparent 1px),
+    linear-gradient(rgba(255, 255, 255, 0.72), rgba(255, 255, 255, 0.72)),
+    url('/static/bg_nazuna.png') !important;
+  background-size: 6px 6px, 100% 100%, 420px auto !important;
+  background-repeat: repeat, no-repeat, repeat !important;
+  background-attachment: fixed, fixed, fixed !important;
+  color: #111111 !important;
+  font-family: 'Pretendard', 'Malgun Gothic', sans-serif !important;
+}
+
+.gradio-container {
+  background: transparent !important;
+  max-width: 1420px !important;
+  margin: 0 auto !important;
+  padding: 16px 20px 32px !important;
+  color: #111111 !important;
+}
+
+.manga-header-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(4px);
+  border: 2.5px solid #111111;
+  border-radius: 4px;
+  box-shadow: 5px 5px 0px #111111;
+  padding: 12px 18px;
+  margin-bottom: 10px;
+}
+.manga-header-title {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+}
+.manga-header-title h1 {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 900;
+  letter-spacing: -0.02em;
+  color: #111111;
+  line-height: 1.1;
+}
+.manga-header-sub {
+  font-size: 12px;
+  font-weight: 700;
+  color: #555555;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+.manga-header-badges {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.manga-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 10px;
+  font-size: 12px;
+  font-weight: 700;
+  border: 1.5px solid #111111;
+  border-radius: 3px;
+  background: #ffffff;
+  color: #111111;
+}
+.manga-badge.dark {
+  background: #111111;
+  color: #ffffff;
+}
+
+.gradio-accordion,
+.tabitem,
+.gr-panel,
+.block.padded:not(.batch-log-box) {
+  background: rgba(255, 255, 255, 0.92) !important;
+  backdrop-filter: blur(4px);
+  border: 2px solid #111111 !important;
+  border-radius: 4px !important;
+  box-shadow: 4px 4px 0px #111111 !important;
+}
+
+.tab-nav {
+  border-bottom: 2px solid #111111 !important;
+  gap: 6px !important;
+  margin-bottom: 8px !important;
+  background: transparent !important;
+}
+.tab-nav button {
+  background: rgba(255, 255, 255, 0.92) !important;
+  color: #111111 !important;
+  border: 2px solid #111111 !important;
+  border-bottom: none !important;
+  border-radius: 4px 4px 0 0 !important;
+  font-weight: 700 !important;
+  padding: 8px 16px !important;
+  transition: all 0.12s ease !important;
+}
+.tab-nav button.selected {
+  background: #111111 !important;
+  color: #ffffff !important;
+}
+
+button.primary,
+button.primary span {
+  background: #111111 !important;
+  color: #ffffff !important;
+  border: 2px solid #111111 !important;
+  border-radius: 4px !important;
+  font-weight: 800 !important;
+  box-shadow: 3px 3px 0px #111111 !important;
+  transition: transform 0.1s ease, box-shadow 0.1s ease, background 0.12s ease, color 0.12s ease !important;
+}
+button.primary span { border: none !important; box-shadow: none !important; background: transparent !important; }
+button.primary:hover,
+button.primary:hover span {
+  background: #ffffff !important;
+  color: #111111 !important;
+  transform: translate(2px, 2px) !important;
+  box-shadow: 1px 1px 0px #111111 !important;
+}
+button.primary:hover span { transform: none !important; box-shadow: none !important; background: transparent !important; }
+
+button.secondary,
+.preset-bar button {
+  background: #ffffff !important;
+  color: #111111 !important;
+  border: 1.5px solid #111111 !important;
+  border-radius: 4px !important;
+  font-weight: 700 !important;
+  box-shadow: 2px 2px 0px #111111 !important;
+  transition: transform 0.1s ease, background 0.12s ease, color 0.12s ease !important;
+}
+button.secondary:hover,
+.preset-bar button:hover {
+  background: #111111 !important;
+  color: #ffffff !important;
+  transform: translate(1px, 1px) !important;
+}
+
+input[type="checkbox"],
+input[type="radio"],
+input[type="range"] {
+  accent-color: #111111 !important;
+}
+input[type="text"],
+input[type="password"],
+input[type="number"],
+textarea,
+select {
+  background: #ffffff !important;
+  color: #111111 !important;
+  border: 1.5px solid #111111 !important;
+  border-radius: 4px !important;
+}
+
+/* 일괄 역식 완료 로그 스크롤 박스 (단일 테두리 · 단일 스크롤바) */
+.batch-log-box {
+  max-height: 180px !important;
+  overflow-y: auto !important;
+  background: rgba(255, 255, 255, 0.96) !important;
+  border: 2px solid #111111 !important;
+  border-radius: 4px !important;
+  padding: 10px 14px !important;
+  box-shadow: 3px 3px 0px #111111 !important;
+  font-size: 13px !important;
+}
+.batch-log-box .block,
+.batch-log-box .padded,
+.batch-log-box .prose,
+.batch-log-box > div {
+  border: none !important;
+  box-shadow: none !important;
+  background: transparent !important;
+  max-height: none !important;
+  overflow: visible !important;
+  padding: 0 !important;
+}
+
+footer, .built-with, .show-api {
+  display: none !important;
+}
+"""
+
+# Pretendard 폰트 + 다크모드 차단 + iframe 저장 브리지
 PARENT_BRIDGE_HEAD = """
+<link rel="stylesheet" as="style" crossorigin href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" />
 <script>
+(function forceLightMonochrome() {
+  const stripDark = () => {
+    document.documentElement.classList.remove("dark");
+    if (document.body) document.body.classList.remove("dark");
+  };
+  stripDark();
+  document.addEventListener("DOMContentLoaded", () => {
+    stripDark();
+    if (document.body) {
+      new MutationObserver(stripDark).observe(document.body, { attributes: true, attributeFilter: ["class"] });
+    }
+  });
+  new MutationObserver(stripDark).observe(document.documentElement, { attributes: true, attributeFilter: ["class"] });
+})();
 window.addEventListener("message", function (event) {
   const msg = event.data;
   if (!msg || msg.type !== "MANGA_EDITOR_SAVED") return;
@@ -272,8 +610,8 @@ def _build_editor_iframe_html(
     """
     if not cleaned_path or not Path(cleaned_path).is_file():
         return (
-            "<div style='padding:40px; text-align:center; color:#9ca3af; background:#181b22; "
-            "border:1px dashed #374151; border-radius:8px;'>"
+            "<div style='padding:40px; text-align:center; color:#444444; background:rgba(255,255,255,0.94); "
+            "border:2px dashed #111111; border-radius:4px; font-weight:700;'>"
             "먼저 역식을 실행하면 이곳에 마우스 인터랙티브 편집기가 표시됩니다."
             "</div>"
         )
@@ -373,7 +711,7 @@ def _build_editor_iframe_html(
     escaped_doc = html.escape(doc, quote=True)
     return (
         f'<iframe srcdoc="{escaped_doc}" '
-        'style="width:100%; height:840px; border:1px solid #323846; border-radius:8px; background:#14161a;" '
+        'style="width:100%; height:840px; border:2px solid #111111; border-radius:4px; background:#ffffff; box-shadow:4px 4px 0px #111111;" '
         'sandbox="allow-scripts allow-same-origin"></iframe>'
     )
 
@@ -1463,160 +1801,187 @@ def build_ui() -> gr.Blocks:
     sample_file = DEFAULT_SAMPLES_DIR / "test.png"
     has_env_gemini_key = bool(os.getenv("GEMINI_API_KEY"))
 
-    with gr.Blocks(title="일본어 만화 자동 역식 스튜디오 (v2.2)") as demo:
+    with gr.Blocks(title="NAZUNA — Manga Auto Studio") as demo:
         state_session_id = gr.State(value=None)
         state_cleaned_path = gr.State(value=None)
         state_blocks_meta = gr.State(value=[])
         state_batch_pages = gr.State(value=[])
         state_batch_page_idx = gr.State(value=0)
 
-        key_badge = (
-            "**서버 기본 Gemini 키**: `.env 설정됨` (아래 칸에 본인 키 입력 시 우선 적용)"
-            if has_env_gemini_key
-            else "**API 키 안내**: 아래 입력칸에 본인 Gemini API 키를 입력하거나 로컬 Ollama를 선택하세요"
-        )
-        gr.Markdown(
-            "# 일본어 만화 자동 역식 스튜디오 (Manga Auto Translator)\n"
-            f"{_get_gpu_status_markdown()} | {key_badge}\n\n"
-            "**RT-DETR-v2 말풍선 탐지 · 하이브리드 LaMa 지우기 · Gemini/Ollama 문맥 번역 · 2-Pass 균일화 만화 식자**까지 한 번에 처리하고, 페이지별 대사를 1초 만에 수정·재식자할 수 있습니다."
+        gpu_label = f"GPU: {torch.cuda.get_device_name(0)}" if torch.cuda.is_available() else "GPU: CPU 모드"
+        api_label = "API: 연결됨 (.env)" if has_env_gemini_key else "API: 키 입력 필요"
+        gr.HTML(
+            f"""
+            <div class="manga-header-bar">
+              <div class="manga-header-title" style="flex-direction:column; align-items:flex-start; gap:3px;">
+                <div style="display:flex; align-items:baseline; gap:10px; flex-wrap:wrap;">
+                  <h1 style="font-size:30px; letter-spacing:0.06em;">NAZUNA</h1>
+                  <span class="manga-header-sub" style="text-transform:none; color:#444444; font-size:12.5px;">일본어 만화 자동 역식 스튜디오</span>
+                </div>
+                <span class="manga-header-sub" style="text-transform:none; letter-spacing:0.02em; font-weight:500; color:#555555;">
+                  <b style="color:#111111; font-weight:900;">N</b>eural
+                  <b style="color:#111111; font-weight:900;">A</b>uto
+                  <b style="color:#111111; font-weight:900;">Z</b>one
+                  <b style="color:#111111; font-weight:900;">U</b>nderstanding &amp;
+                  <b style="color:#111111; font-weight:900;">N</b>arrative
+                  <b style="color:#111111; font-weight:900;">A</b>dapter
+                </span>
+              </div>
+              <div class="manga-header-badges">
+                <span class="manga-badge dark">{html.escape(gpu_label)}</span>
+                <span class="manga-badge">{html.escape(api_label)}</span>
+              </div>
+            </div>
+            """
         )
 
-        # ---------------- 상단 공통 설정 ----------------
-        with gr.Accordion("공통 설정: 번역 엔진 · 용어집 · 만화 폰트 · 식자 옵션", open=True):
-            with gr.Row():
-                preset_bw_btn = gr.Button("흑백 만화 기본", size="sm")
-                preset_color_btn = gr.Button("컬러 만화/표지", size="sm")
-                preset_precise_btn = gr.Button("작은 대사 정밀 탐지", size="sm")
-                preset_tankobon_btn = gr.Button("단행본 깔끔 모드", size="sm")
-            with gr.Row():
-                engine_radio = gr.Radio(
-                    choices=[
-                        ("Gemini API (google-genai)", "gemini"),
-                        ("로컬 Ollama", "ollama"),
-                        ("번역 건너뛰기 (수동 편집 테스트)", "skip"),
-                    ],
-                    value=DEFAULT_ENGINE if DEFAULT_ENGINE in ("gemini", "ollama") else "gemini",
-                    label="번역 엔진 선택",
-                )
-                gemini_key_box = gr.Textbox(
-                    label="본인 Gemini API Key (Google AI Studio 발급 — 서버 미저장)",
-                    placeholder=(
-                        "서버 .env 키가 설정되어 있습니다 (본인 키 입력 시 우선 적용)"
-                        if has_env_gemini_key
-                        else "Google AI Studio API 키를 붙여넣으세요 (https://aistudio.google.com/apikey)"
-                    ),
-                    type="password",
-                )
-            with gr.Row():
-                gemini_model_box = gr.Textbox(label="Gemini 모델명", value=DEFAULT_GEMINI_MODEL)
-                ollama_model_box = gr.Textbox(label="Ollama 모델명", value=DEFAULT_OLLAMA_MODEL)
-                ollama_url_box = gr.Textbox(label="Ollama API URL", value=DEFAULT_OLLAMA_URL)
-            glossary_box = gr.Textbox(
-                label="용어집 / 말투 메모 (glossary.txt 자동 저장 · 앱 재시작 후에도 유지)",
-                value=load_glossary_file(),
-                placeholder="마사치카: 남주, 반말 사용 / 아리사: 존댓말 사용, 쿠제 군 호칭 유지 / 키미시마: 존댓말",
-                lines=2,
-            )
-            with gr.Row():
-                text_free_mode_radio = gr.Radio(
-                    choices=[
-                        ("제외", "exclude"),
-                        ("독백·나레이션만(추천)", "smart"),
-                        ("전체 포함", "all"),
-                    ],
-                    value="smart",
-                    label="말풍선 밖 텍스트(text_free)",
-                )
-                side_margin_layout_radio = gr.Radio(
-                    choices=[
-                        ("세로쓰기(추천)", "vertical"),
-                        ("좁은 가로쓰기", "horizontal"),
-                        ("90도 회전", "vertical_90"),
-                    ],
-                    value="vertical",
-                    label="좌·우측 여백 문구 배치 방식",
-                )
-            with gr.Row():
-                separate_margins_chk = gr.Checkbox(
-                    value=True,
-                    label="4방향(상·하·좌·우) 외곽 여백 문구 분리 배치",
-                )
-                remove_margins_chk = gr.Checkbox(
-                    value=False,
-                    label="외곽 여백 문구 아예 지우기 (단행본 모드)",
-                )
-                use_vision_chk = gr.Checkbox(
-                    value=True,
-                    label="비전(Vision) 문맥 번역 (Gemini 전용)",
-                )
-                skip_sfx_chk = gr.Checkbox(
-                    value=True,
-                    label="아주 작은 텍스트 제외",
-                )
-                skip_punct_chk = gr.Checkbox(
-                    value=True,
-                    label="단순 부호만 제외 (..., !?)",
-                )
-                force_lama_chk = gr.Checkbox(
-                    value=False,
-                    label="모든 영역 LaMa 강제 실행",
-                )
-                preserve_color_chk = gr.Checkbox(
-                    value=True,
-                    label="원본 글자 색상 자동 유지",
-                )
-                auto_ai_replace_chk = gr.Checkbox(
-                    value=False,
-                    label="큰 제목/효과음 자동 AI 교체 (비용·속도 주의)",
-                )
-            with gr.Row():
-                font_dropdown = gr.Dropdown(
-                    choices=font_choices,
-                    value=default_style_fonts.get("dialogue", default_font),
-                    label="일반 대사(dialogue) 기본 폰트",
-                )
-                font_shout_dropdown = gr.Dropdown(
-                    choices=font_choices,
-                    value=default_style_fonts.get("shout", default_font),
-                    label="외침/강조(shout) 폰트",
-                )
-                font_sfx_heavy_dropdown = gr.Dropdown(
-                    choices=font_choices,
-                    value=default_style_fonts.get("sfx_heavy", default_font),
-                    label="강한 효과음(sfx_heavy) 폰트",
-                )
-                font_sfx_soft_dropdown = gr.Dropdown(
-                    choices=font_choices,
-                    value=default_style_fonts.get("sfx_soft", default_font),
-                    label="가벼운 효과음(sfx_soft) 폰트",
-                )
-                font_title_dropdown = gr.Dropdown(
-                    choices=font_choices,
-                    value=default_style_fonts.get("title", default_font),
-                    label="제목/나레이션(title) 폰트",
-                )
-            with gr.Row():
-                image_edit_model_box = gr.Textbox(
-                    label="이미지 편집 AI 모델 (제목/효과음 교체용)",
-                    value=DEFAULT_IMAGE_EDIT_MODEL,
-                )
-                font_scale_slider = gr.Slider(
-                    minimum=0.8,
-                    maximum=1.3,
-                    value=1.0,
-                    step=0.05,
-                    label="전체 폰트 크기 배율 (페이지 균일화 기준)",
-                )
-                stroke_slider = gr.Slider(minimum=0, maximum=6, value=2, step=1, label="외곽선 두께 (px)")
-                max_font_slider = gr.Slider(minimum=20, maximum=60, value=40, step=2, label="최대 폰트 상한 (px)")
-                conf_slider = gr.Slider(minimum=0.1, maximum=0.9, value=0.35, step=0.01, label="RT-DETR 탐지 임계값")
-                min_box_ratio_slider = gr.Slider(
-                    minimum=0.0,
-                    maximum=4.0,
-                    value=1.2,
-                    step=0.1,
-                    label="최소 박스 높이 (%)",
-                )
+        # ---------------- 원클릭 상황별 프리셋 바 (설정 밖 한 줄 배치) ----------------
+        with gr.Row(elem_classes=["preset-bar"]):
+            preset_bw_btn = gr.Button("흑백 만화 기본", size="sm")
+            preset_color_btn = gr.Button("컬러 만화/표지", size="sm")
+            preset_precise_btn = gr.Button("작은 대사 정밀 탐지", size="sm")
+            preset_tankobon_btn = gr.Button("단행본 깔끔 모드", size="sm")
+
+        # ---------------- 상단 공통 설정 (기본값 닫힘 · 3개 탭 슬림 구성) ----------------
+        with gr.Accordion("공통 설정 (번역·API · 폰트·여백 · 탐지·고급)", open=False):
+            with gr.Tabs():
+                with gr.Tab("1) 번역·API·용어집"):
+                    with gr.Row():
+                        engine_radio = gr.Radio(
+                            choices=[
+                                ("Gemini API (google-genai)", "gemini"),
+                                ("로컬 Ollama", "ollama"),
+                                ("번역 건너뛰기 (수동 편집 테스트)", "skip"),
+                            ],
+                            value=DEFAULT_ENGINE if DEFAULT_ENGINE in ("gemini", "ollama") else "gemini",
+                            label="번역 엔진 선택",
+                        )
+                        gemini_key_box = gr.Textbox(
+                            label="본인 Gemini API Key (Google AI Studio 발급 — 서버 미저장)",
+                            placeholder=(
+                                "서버 .env 키가 설정되어 있습니다 (본인 키 입력 시 우선 적용)"
+                                if has_env_gemini_key
+                                else "Google AI Studio API 키를 붙여넣으세요 (https://aistudio.google.com/apikey)"
+                            ),
+                            type="password",
+                        )
+                    with gr.Row():
+                        gemini_model_box = gr.Textbox(label="Gemini 모델명", value=DEFAULT_GEMINI_MODEL)
+                        ollama_model_box = gr.Textbox(label="Ollama 모델명", value=DEFAULT_OLLAMA_MODEL)
+                        ollama_url_box = gr.Textbox(label="Ollama API URL", value=DEFAULT_OLLAMA_URL)
+                    with gr.Row():
+                        use_vision_chk = gr.Checkbox(
+                            value=True,
+                            label="비전(Vision) 문맥 번역 (Gemini 전용)",
+                        )
+                    glossary_box = gr.Textbox(
+                        label="용어집 / 말투 메모 (glossary.txt 자동 저장 · 앱 재시작 후에도 유지)",
+                        value=load_glossary_file(),
+                        placeholder="나나쿠사 나즈나: 여주, 털털하고 장난스러운 반말 / 야모리 코우: 남주, 나즈나를 '나즈나 씨'로 호칭 / 아사이 아키라: 소꿉친구, 편한 반말",
+                        lines=2,
+                    )
+
+                with gr.Tab("2) 폰트·여백·식자"):
+                    with gr.Row():
+                        font_dropdown = gr.Dropdown(
+                            choices=font_choices,
+                            value=default_style_fonts.get("dialogue", default_font),
+                            label="일반 대사(dialogue) 기본 폰트",
+                        )
+                        font_shout_dropdown = gr.Dropdown(
+                            choices=font_choices,
+                            value=default_style_fonts.get("shout", default_font),
+                            label="외침/강조(shout) 폰트",
+                        )
+                        font_sfx_heavy_dropdown = gr.Dropdown(
+                            choices=font_choices,
+                            value=default_style_fonts.get("sfx_heavy", default_font),
+                            label="강한 효과음(sfx_heavy) 폰트",
+                        )
+                        font_sfx_soft_dropdown = gr.Dropdown(
+                            choices=font_choices,
+                            value=default_style_fonts.get("sfx_soft", default_font),
+                            label="가벼운 효과음(sfx_soft) 폰트",
+                        )
+                        font_title_dropdown = gr.Dropdown(
+                            choices=font_choices,
+                            value=default_style_fonts.get("title", default_font),
+                            label="제목/나레이션(title) 폰트",
+                        )
+                    with gr.Row():
+                        side_margin_layout_radio = gr.Radio(
+                            choices=[
+                                ("세로쓰기(추천)", "vertical"),
+                                ("좁은 가로쓰기", "horizontal"),
+                                ("90도 회전", "vertical_90"),
+                            ],
+                            value="vertical",
+                            label="좌·우측 여백 문구 배치 방식",
+                        )
+                        separate_margins_chk = gr.Checkbox(
+                            value=True,
+                            label="4방향(상·하·좌·우) 외곽 여백 문구 분리 배치",
+                        )
+                        remove_margins_chk = gr.Checkbox(
+                            value=False,
+                            label="외곽 여백 문구 아예 지우기 (단행본 모드)",
+                        )
+                        preserve_color_chk = gr.Checkbox(
+                            value=True,
+                            label="원본 글자 색상 자동 유지",
+                        )
+                    with gr.Row():
+                        font_scale_slider = gr.Slider(
+                            minimum=0.8,
+                            maximum=1.3,
+                            value=1.0,
+                            step=0.05,
+                            label="전체 폰트 크기 배율 (페이지 균일화 기준)",
+                        )
+                        stroke_slider = gr.Slider(minimum=0, maximum=6, value=2, step=1, label="외곽선 두께 (px)")
+                        max_font_slider = gr.Slider(minimum=20, maximum=60, value=40, step=2, label="최대 폰트 상한 (px)")
+
+                with gr.Tab("3) 탐지·고급 옵션"):
+                    with gr.Row():
+                        text_free_mode_radio = gr.Radio(
+                            choices=[
+                                ("제외", "exclude"),
+                                ("독백·나레이션만(추천)", "smart"),
+                                ("전체 포함", "all"),
+                            ],
+                            value="smart",
+                            label="말풍선 밖 텍스트(text_free)",
+                        )
+                        image_edit_model_box = gr.Textbox(
+                            label="이미지 편집 AI 모델 (제목/효과음 교체용)",
+                            value=DEFAULT_IMAGE_EDIT_MODEL,
+                        )
+                    with gr.Row():
+                        skip_sfx_chk = gr.Checkbox(
+                            value=True,
+                            label="아주 작은 텍스트 제외",
+                        )
+                        skip_punct_chk = gr.Checkbox(
+                            value=True,
+                            label="단순 부호만 제외 (..., !?)",
+                        )
+                        force_lama_chk = gr.Checkbox(
+                            value=False,
+                            label="모든 영역 LaMa 강제 실행",
+                        )
+                        auto_ai_replace_chk = gr.Checkbox(
+                            value=False,
+                            label="큰 제목/효과음 자동 AI 교체 (비용·속도 주의)",
+                        )
+                    with gr.Row():
+                        conf_slider = gr.Slider(minimum=0.1, maximum=0.9, value=0.35, step=0.01, label="RT-DETR 탐지 임계값")
+                        min_box_ratio_slider = gr.Slider(
+                            minimum=0.0,
+                            maximum=4.0,
+                            value=1.2,
+                            step=0.1,
+                            label="최소 박스 높이 (%)",
+                        )
 
         # ---------------- 메인 기능 탭 ----------------
         with gr.Tabs():
@@ -1632,7 +1997,10 @@ def build_ui() -> gr.Blocks:
                         )
                         batch_run_btn = gr.Button("선택한 파일 전체 일괄 역식 실행", variant="primary", size="lg")
                         batch_zip_download = gr.File(label="전체 결과 ZIP 다운로드 (수정본 자동 반영)")
-                        batch_status_md = gr.Markdown("여러 장의 이미지 또는 `.zip` 파일을 올리고 일괄 역식을 실행해 주세요.")
+                        batch_status_md = gr.Markdown(
+                            "여러 장의 이미지 또는 `.zip` 파일을 올리고 일괄 역식을 실행해 주세요.",
+                            elem_classes=["batch-log-box"],
+                        )
 
                     with gr.Column(scale=2):
                         batch_gallery = gr.Gallery(
@@ -1954,9 +2322,11 @@ def build_ui() -> gr.Blocks:
 
 def create_fastapi_app(demo: gr.Blocks) -> FastAPI:
     """
-    FastAPI 앱에 `POST /api/editor/save` 엔드포인트를 등록하고 Gradio UI를 루트(`/`)에 마운트합니다.
+    FastAPI 앱에 `/static` 정적 경로 및 `POST /api/editor/*` 엔드포인트를 등록하고 Gradio UI를 루트(`/`)에 마운트합니다.
     """
-    api = FastAPI(title="Manga Auto Translator API")
+    api = FastAPI(title="NAZUNA — Manga Auto Studio API")
+    if STATIC_DIR.is_dir():
+        api.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 
     @api.post("/api/editor/save")
     def save_editor_changes(req: EditorSaveRequest):
@@ -2219,10 +2589,36 @@ def create_fastapi_app(demo: gr.Blocks) -> FastAPI:
             "message": "원본 클린본 복구 완료!",
         }
 
+    # Gradio 테마 자체의 다크모드 토큰(*_dark)도 모두 화이트/블랙 라이트 값으로 고정
+    manga_theme = gr.themes.Monochrome().set(
+        background_fill_primary="#ffffff",
+        background_fill_primary_dark="#ffffff",
+        background_fill_secondary="#f4f4f5",
+        background_fill_secondary_dark="#f4f4f5",
+        block_background_fill="rgba(255, 255, 255, 0.94)",
+        block_background_fill_dark="rgba(255, 255, 255, 0.94)",
+        input_background_fill="#ffffff",
+        input_background_fill_dark="#ffffff",
+        table_even_background_fill="#ffffff",
+        table_even_background_fill_dark="#ffffff",
+        table_odd_background_fill="#f9f9fb",
+        table_odd_background_fill_dark="#f9f9fb",
+        body_text_color="#111111",
+        body_text_color_dark="#111111",
+        body_text_color_subdued="#444444",
+        body_text_color_subdued_dark="#444444",
+        block_label_text_color="#111111",
+        block_label_text_color_dark="#111111",
+        code_background_fill="#f0f0f0",
+        code_background_fill_dark="#f0f0f0",
+    )
+
     return gr.mount_gradio_app(
         api,
         demo,
         path="/",
+        theme=manga_theme,
+        css=MANGA_THEME_CSS,
         head=PARENT_BRIDGE_HEAD,
         allowed_paths=[
             str(DEFAULT_OUTPUTS_DIR),
