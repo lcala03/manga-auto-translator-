@@ -1867,7 +1867,11 @@ def build_ui() -> gr.Blocks:
                         )
                     with gr.Row():
                         gemini_model_box = gr.Textbox(label="Gemini 모델명", value=DEFAULT_GEMINI_MODEL)
-                        ollama_model_box = gr.Textbox(label="Ollama 모델명", value=DEFAULT_OLLAMA_MODEL)
+                        ollama_model_box = gr.Textbox(
+                            label="Ollama 모델명",
+                            value="gemma4:12b",
+                            placeholder="gemma4:12b",
+                        )
                         ollama_url_box = gr.Textbox(label="Ollama API URL", value=DEFAULT_OLLAMA_URL)
                     with gr.Row():
                         use_vision_chk = gr.Checkbox(
