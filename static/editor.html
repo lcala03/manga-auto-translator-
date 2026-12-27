@@ -1,0 +1,946 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>NAZUNA Editor</title>
+<style>
+  __FONT_FACE_CSS__
+
+  * { box-sizing: border-box; user-select: none; }
+  html, body {
+    margin: 0; padding: 0;
+    background: #f3f3f3;
+    color: #111111;
+    font-family: "Pretendard", -apple-system, BlinkMacSystemFont, "Malgun Gothic", sans-serif;
+    overflow-x: hidden;
+  }
+
+  .toolbar {
+    position: sticky;
+    top: 0;
+    z-index: 1000;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px;
+    padding: 10px 14px;
+    background: #ffffff;
+    border-bottom: 2px solid #111111;
+  }
+
+  .btn {
+    border: 1.5px solid #111111;
+    background: #ffffff;
+    color: #111111;
+    padding: 5px 11px;
+    border-radius: 4px;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    box-shadow: 2px 2px 0 #111111;
+    transition: background 0.12s, color 0.12s, transform 0.1s;
+  }
+  .btn:hover { background: #111111; color: #ffffff; transform: translate(1px, 1px); }
+  .btn:disabled { opacity: 0.38; cursor: not-allowed; box-shadow: none; transform: none; }
+  .btn-primary {
+    background: #111111;
+    border: 2px solid #111111;
+    color: #ffffff;
+    margin-left: auto;
+    padding: 6px 16px;
+    font-weight: 800;
+    box-shadow: 3px 3px 0 #111111;
+  }
+  .btn-primary:hover { background: #ffffff; color: #111111; transform: translate(2px, 2px); box-shadow: 1px 1px 0 #111111; }
+  .btn-ai {
+    background: #111111;
+    border: 1.5px solid #111111;
+    color: #ffffff;
+    font-weight: 700;
+  }
+  .btn-ai:hover { background: #ffffff; color: #111111; }
+  .btn-restore {
+    background: #ffffff;
+    border: 1.5px solid #111111;
+    color: #111111;
+  }
+  .btn-restore:hover { background: #111111; color: #ffffff; }
+  .toolbar select {
+    background: #ffffff;
+    color: #111111;
+    border: 1.5px solid #111111;
+    border-radius: 4px;
+    padding: 4px 6px;
+    font-size: 12px;
+    font-weight: 600;
+    cursor: pointer;
+    max-width: 145px;
+  }
+  .toolbar select:disabled { opacity: 0.4; cursor: not-allowed; }
+  .text-box.ai-replaced {
+    border: 1.5px dashed #111111;
+    background: rgba(17, 17, 17, 0.06);
+  }
+  .text-box.ai-replaced .box-content {
+    opacity: 0.0;
+  }
+  .text-box.vertical-mode .box-content,
+  .text-box.vertical-mode .box-textarea {
+    writing-mode: vertical-rl;
+    text-orientation: upright;
+    line-height: 1.35;
+    letter-spacing: 0.12em;
+  }
+  .btn-toggle-active {
+    background: #111111;
+    border-color: #111111;
+    color: #ffffff;
+  }
+  .ai-pill {
+    position: absolute;
+    bottom: -18px;
+    left: 0;
+    background: #111111;
+    color: #ffffff;
+    font-size: 10px;
+    font-weight: 700;
+    padding: 1px 6px;
+    border-radius: 2px;
+    pointer-events: none;
+    white-space: nowrap;
+  }
+  .btn-danger { background: #ffffff; border: 1.5px solid #111111; color: #111111; }
+  .btn-danger:hover { background: #111111; color: #ffffff; }
+
+  .font-ctrl {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    background: #fafafa;
+    padding: 4px 9px;
+    border-radius: 4px;
+    border: 1.5px solid #111111;
+    font-size: 12px;
+    color: #111111;
+  }
+  .font-ctrl label { color: #111111 !important; font-weight: 700; }
+  .font-ctrl input[type="range"] { width: 88px; accent-color: #111111; }
+  .font-val { min-width: 36px; text-align: center; font-weight: 800; color: #111111; }
+
+  .hint {
+    font-size: 12px;
+    color: #333333;
+    padding: 6px 14px;
+    background: #f8f8f8;
+    border-bottom: 1.5px solid #111111;
+  }
+
+  .stage-wrap {
+    display: flex;
+    justify-content: center;
+    padding: 18px;
+    min-height: 520px;
+    background-color: #eaeaea;
+    background-image: radial-gradient(rgba(17, 17, 17, 0.14) 1px, transparent 1px);
+    background-size: 7px 7px;
+  }
+
+  .stage {
+    position: relative;
+    display: inline-block;
+    border: 2px solid #111111;
+    box-shadow: 6px 6px 0px #111111;
+    background: #ffffff;
+    line-height: 0;
+  }
+
+  .stage img.bg {
+    display: block;
+    max-width: 100%;
+    height: auto;
+    pointer-events: none;
+  }
+
+  .text-box {
+    position: absolute;
+    border: 1.5px dashed rgba(17, 17, 17, 0.72);
+    background: rgba(255, 255, 255, 0.15);
+    cursor: move;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 2px;
+    box-sizing: border-box;
+    transition: border-color 0.1s;
+  }
+  .text-box:hover {
+    border-color: #111111;
+    background: rgba(17, 17, 17, 0.08);
+  }
+  .text-box.selected {
+    border: 2px solid #111111;
+    background: rgba(17, 17, 17, 0.06);
+    box-shadow: 3px 3px 0px rgba(17, 17, 17, 0.35);
+    z-index: 50;
+  }
+
+  .box-badge {
+    position: absolute;
+    top: -18px;
+    left: -1px;
+    background: #444444;
+    color: #ffffff;
+    font-size: 11px;
+    font-weight: 700;
+    line-height: 1;
+    padding: 2px 5px;
+    border-radius: 2px;
+    pointer-events: none;
+    white-space: nowrap;
+  }
+  .text-box.selected .box-badge {
+    background: #111111;
+  }
+
+  .box-content {
+    width: 100%;
+    text-align: center;
+    font-family: "MangaSelectedFont", "Malgun Gothic", sans-serif;
+    line-height: 1.15;
+    word-break: keep-all;
+    overflow-wrap: break-word;
+    white-space: pre-wrap;
+    color: #111;
+    text-shadow:
+      -1px -1px 0 #fff,
+       1px -1px 0 #fff,
+      -1px  1px 0 #fff,
+       1px  1px 0 #fff;
+    pointer-events: none;
+  }
+
+  .text-box.dark-bg .box-content {
+    color: #fff;
+    text-shadow:
+      -1.5px -1.5px 0 #111,
+       1.5px -1.5px 0 #111,
+      -1.5px  1.5px 0 #111,
+       1.5px  1.5px 0 #111;
+  }
+
+  .text-box.editing {
+    cursor: text;
+    background: rgba(255, 255, 255, 0.92);
+    z-index: 100;
+  }
+  .box-textarea {
+    width: 100%;
+    height: 100%;
+    border: none;
+    outline: none;
+    resize: none;
+    background: transparent;
+    color: #111;
+    font-family: "MangaSelectedFont", "Malgun Gothic", sans-serif;
+    text-align: center;
+    line-height: 1.15;
+    padding: 2px;
+    user-select: text;
+  }
+
+  /* 8방향 크기 조절 핸들 */
+  .handle {
+    display: none;
+    position: absolute;
+    width: 10px;
+    height: 10px;
+    background: #111111;
+    border: 1.5px solid #ffffff;
+    border-radius: 2px;
+    z-index: 60;
+  }
+  .text-box.selected .handle { display: block; }
+  .text-box.editing .handle { display: none; }
+
+  .handle.nw { top: -5px; left: -5px; cursor: nwse-resize; }
+  .handle.ne { top: -5px; right: -5px; cursor: nesw-resize; }
+  .handle.sw { bottom: -5px; left: -5px; cursor: nesw-resize; }
+  .handle.se { bottom: -5px; right: -5px; cursor: nwse-resize; }
+  .handle.n  { top: -5px; left: 50%; transform: translateX(-50%); cursor: ns-resize; }
+  .handle.s  { bottom: -5px; left: 50%; transform: translateX(-50%); cursor: ns-resize; }
+  .handle.w  { left: -5px; top: 50%; transform: translateY(-50%); cursor: ew-resize; }
+  .handle.e  { right: -5px; top: 50%; transform: translateY(-50%); cursor: ew-resize; }
+
+  .toast {
+    position: fixed;
+    bottom: 16px;
+    right: 16px;
+    background: #16a34a;
+    color: #fff;
+    padding: 10px 16px;
+    border-radius: 6px;
+    font-size: 13px;
+    font-weight: 700;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.25s;
+    z-index: 2000;
+    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
+  }
+  .toast.error { background: #dc2626; }
+  .toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+  <div class="toolbar">
+    <span style="font-weight:900; font-size:13px; letter-spacing:0.05em; color:#111111; padding:3px 8px; border:1.5px solid #111111; border-radius:3px; background:#ffffff;">NAZUNA Editor</span>
+    <button class="btn" id="btnAdd" title="새 말풍선 텍스트 박스 추가">+ 텍스트 추가</button>
+    <div class="font-ctrl">
+      <button class="btn" id="btnFontDown" style="padding:3px 8px;">A-</button>
+      <input type="range" id="fontSlider" min="10" max="80" step="1" value="24" />
+      <span class="font-val" id="fontVal">--</span>
+      <button class="btn" id="btnFontUp" style="padding:3px 8px;">A+</button>
+    </div>
+    <div class="font-ctrl" title="선택된 말풍선의 글자 색상을 변경합니다">
+      <label for="colorPicker" style="font-size:12px; color:#cbd5e1;">글자색</label>
+      <input type="color" id="colorPicker" value="#000000" disabled style="width:28px; height:24px; padding:0; border:1px solid #4b5563; border-radius:4px; background:transparent; cursor:pointer;" />
+    </div>
+    <div class="font-ctrl" title="대사/외침/효과음/제목 스타일 프리셋">
+      <label for="styleSelect" style="font-size:12px; color:#cbd5e1;">스타일</label>
+      <select id="styleSelect" disabled>
+        <option value="dialogue">일반 대사 (dialogue)</option>
+        <option value="shout">외침/강조 (shout)</option>
+        <option value="sfx_heavy">강한 효과음 (sfx_heavy)</option>
+        <option value="sfx_soft">가벼운 효과음 (sfx_soft)</option>
+        <option value="title">제목/나레이션 (title)</option>
+      </select>
+    </div>
+    <div class="font-ctrl" title="이 말풍선만 개별 폰트로 변경">
+      <label for="fontSelect" style="font-size:12px; color:#cbd5e1;">폰트</label>
+      <select id="fontSelect" disabled></select>
+    </div>
+    <div class="font-ctrl" title="효과음·제목 기울기 각도 (-45° ~ +45°)">
+      <label for="angleSlider" style="font-size:12px; color:#cbd5e1;">각도</label>
+      <input type="range" id="angleSlider" min="-45" max="45" step="1" value="0" disabled style="width:76px;" />
+      <span class="font-val" id="angleVal" style="min-width:34px;">0°</span>
+    </div>
+    <button class="btn" id="btnToggleVertical" disabled title="선택한 말풍선의 가로쓰기 / 세로쓰기 방향을 전환합니다">가로/세로 전환</button>
+    <button class="btn btn-ai" id="btnAiReplace" disabled title="선택한 제목/효과음을 Gemini 이미지 편집 AI로 자연스럽게 교체">AI로 자연스럽게 교체</button>
+    <button class="btn btn-restore" id="btnAiRestore" disabled title="AI 교체 이전의 원래 클린본 상태로 복구">원본 복구</button>
+    <button class="btn btn-danger" id="btnDelete" disabled>삭제 (Del)</button>
+    <button class="btn btn-primary" id="btnApply">편집 내용 적용/저장</button>
+  </div>
+  <div class="hint">
+    <b>조작법:</b> 클릭+드래그 = 위치 이동 &nbsp;|&nbsp; 주황 핸들 드래그 = 박스 크기 조절 &nbsp;|&nbsp; 선택 후 마우스 휠 / A-·A+ = 폰트 크기(1px) &nbsp;|&nbsp; 더블클릭 = 대사 직접 수정 &nbsp;|&nbsp; Delete = 삭제
+  </div>
+
+  <div class="stage-wrap">
+    <div class="stage" id="stage">
+      <img class="bg" id="bgImg" alt="클린본 배경" />
+    </div>
+  </div>
+  <div class="toast" id="toast">편집 내용을 서버로 전송했습니다!</div>
+
+<script>
+(() => {
+  const INIT_DATA = __INIT_DATA_JSON__;
+
+  const stage = document.getElementById("stage");
+  const bgImg = document.getElementById("bgImg");
+  const btnAdd = document.getElementById("btnAdd");
+  const btnDelete = document.getElementById("btnDelete");
+  const btnFontDown = document.getElementById("btnFontDown");
+  const btnFontUp = document.getElementById("btnFontUp");
+  const fontSlider = document.getElementById("fontSlider");
+  const fontVal = document.getElementById("fontVal");
+  const colorPicker = document.getElementById("colorPicker");
+  const styleSelect = document.getElementById("styleSelect");
+  const fontSelect = document.getElementById("fontSelect");
+  const angleSlider = document.getElementById("angleSlider");
+  const angleVal = document.getElementById("angleVal");
+  const btnToggleVertical = document.getElementById("btnToggleVertical");
+  const btnAiReplace = document.getElementById("btnAiReplace");
+  const btnAiRestore = document.getElementById("btnAiRestore");
+  const btnApply = document.getElementById("btnApply");
+  const toast = document.getElementById("toast");
+
+  const imgW = INIT_DATA.img_w || 1000;
+  const imgH = INIT_DATA.img_h || 1400;
+  const targetMode = INIT_DATA.mode || "batch"; // "batch" or "single"
+  const sessionId = INIT_DATA.session_id || "";
+  const pageIndex = Number(INIT_DATA.page_index ?? 0);
+  const availableFonts = INIT_DATA.fonts || [];
+  const styleFontsMap = INIT_DATA.style_fonts || {};
+  const fontFamilyByPath = {};
+  for (const f of availableFonts) {
+    fontFamilyByPath[f.path] = f.family;
+    const opt = document.createElement("option");
+    opt.value = f.path;
+    opt.textContent = f.name;
+    fontSelect.appendChild(opt);
+  }
+
+  function getApiBase() {
+    try {
+      if (window.parent && window.parent.location && window.parent.location.origin && window.parent.location.origin !== "null") {
+        return window.parent.location.origin;
+      }
+    } catch (_) {}
+    if (window.location && window.location.origin && window.location.origin !== "null") {
+      return window.location.origin;
+    }
+    return "";
+  }
+
+  function triggerParentRefresh() {
+    window.parent.postMessage({ type: "MANGA_EDITOR_SAVED", mode: targetMode }, "*");
+    try {
+      const btnId = targetMode === "batch" ? "#btn_refresh_batch_editor" : "#btn_refresh_single_editor";
+      const parentBtn = window.parent.document.querySelector(btnId);
+      if (parentBtn) {
+        const realBtn = parentBtn.tagName === "BUTTON" ? parentBtn : parentBtn.querySelector("button");
+        if (realBtn) realBtn.click();
+      }
+    } catch (_) {}
+  }
+
+  let blocks = (INIT_DATA.blocks || []).map((b, i) => {
+    const ts = (b.typeset_box && b.typeset_box.length === 4) ? b.typeset_box : b.bbox;
+    const st = String(b.style || "dialogue");
+    const fp = b.font_path || styleFontsMap[st] || (availableFonts[0] ? availableFonts[0].path : "");
+    return {
+      id: Number(b.id || (i + 1)),
+      original: String(b.original || ""),
+      translated: String(b.translated || ""),
+      bbox: b.bbox ? [...b.bbox] : [...ts],
+      x1: Number(ts[0]),
+      y1: Number(ts[1]),
+      x2: Number(ts[2]),
+      y2: Number(ts[3]),
+      font_size: Number(b.font_size || b.rendered_font_size || 24),
+      label: String(b.label || "text_bubble"),
+      style: st,
+      font_path: fp,
+      angle: Number(b.angle || 0),
+      vertical: Boolean(b.vertical || false),
+      ai_replaced: Boolean(b.ai_replaced || false),
+      dark: Boolean(b.dark || false),
+      text_color: String(b.text_color || (b.dark ? "#FFFFFF" : "#000000")),
+      stroke_color: b.stroke_color ? String(b.stroke_color) : null,
+      stroke_width: Number(b.stroke_width ?? 0),
+    };
+  });
+
+  let selectedId = null;
+  let editingId = null;
+  let scale = 1.0;
+
+  let toastTimer = null;
+  function showToast(msg, isError = false) {
+    toast.textContent = msg;
+    toast.classList.toggle("error", Boolean(isError));
+    toast.classList.add("show");
+    if (toastTimer) clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => toast.classList.remove("show"), isError ? 4000 : 2500);
+  }
+
+  function updateScale() {
+    const rect = bgImg.getBoundingClientRect();
+    if (rect.width > 0) {
+      scale = rect.width / imgW;
+    }
+  }
+
+  function getSelected() {
+    return blocks.find(b => b.id === selectedId) || null;
+  }
+
+  function syncToolbar() {
+    const sel = getSelected();
+    if (sel) {
+      btnDelete.disabled = false;
+      fontSlider.disabled = false;
+      btnFontDown.disabled = false;
+      btnFontUp.disabled = false;
+      colorPicker.disabled = false;
+      styleSelect.disabled = false;
+      fontSelect.disabled = false;
+      angleSlider.disabled = false;
+      btnToggleVertical.disabled = false;
+      btnToggleVertical.classList.toggle("btn-toggle-active", Boolean(sel.vertical));
+      btnToggleVertical.textContent = sel.vertical ? "세로쓰기 ON" : "가로/세로 전환";
+      btnAiReplace.disabled = false;
+      btnAiRestore.disabled = !sel.ai_replaced;
+      fontSlider.value = sel.font_size;
+      fontVal.textContent = sel.font_size + "px";
+      colorPicker.value = /^#[0-9a-fA-F]{6}$/.test(sel.text_color || "") ? sel.text_color : "#000000";
+      styleSelect.value = sel.style || "dialogue";
+      if (sel.font_path && fontFamilyByPath[sel.font_path]) {
+        fontSelect.value = sel.font_path;
+      }
+      angleSlider.value = Math.round(sel.angle || 0);
+      angleVal.textContent = Math.round(sel.angle || 0) + "°";
+    } else {
+      btnDelete.disabled = true;
+      fontSlider.disabled = true;
+      btnFontDown.disabled = true;
+      btnFontUp.disabled = true;
+      colorPicker.disabled = true;
+      styleSelect.disabled = true;
+      fontSelect.disabled = true;
+      angleSlider.disabled = true;
+      btnToggleVertical.disabled = true;
+      btnToggleVertical.classList.remove("btn-toggle-active");
+      btnToggleVertical.textContent = "가로/세로 전환";
+      btnAiReplace.disabled = true;
+      btnAiRestore.disabled = true;
+      fontVal.textContent = "--";
+      angleVal.textContent = "0°";
+    }
+  }
+
+  function buildTextShadow(strokeColor, strokeWidth) {
+    if (!strokeColor || !strokeWidth || strokeWidth <= 0) return "none";
+    const w = Math.max(1, Math.min(3, Math.round(strokeWidth * scale)));
+    return [
+      `${-w}px ${-w}px 0 ${strokeColor}`,
+      `${w}px ${-w}px 0 ${strokeColor}`,
+      `${-w}px ${w}px 0 ${strokeColor}`,
+      `${w}px ${w}px 0 ${strokeColor}`,
+      `0 ${-w}px 0 ${strokeColor}`,
+      `0 ${w}px 0 ${strokeColor}`,
+      `${-w}px 0 0 ${strokeColor}`,
+      `${w}px 0 0 ${strokeColor}`,
+    ].join(", ");
+  }
+
+  function renderBoxes() {
+    updateScale();
+    stage.querySelectorAll(".text-box").forEach(el => el.remove());
+
+    for (const blk of blocks) {
+      const el = document.createElement("div");
+      el.className = "text-box"
+        + (blk.id === selectedId ? " selected" : "")
+        + (blk.dark ? " dark-bg" : "")
+        + (blk.vertical ? " vertical-mode" : "")
+        + (blk.ai_replaced ? " ai-replaced" : "");
+      el.dataset.id = String(blk.id);
+      el.style.left = (blk.x1 * scale) + "px";
+      el.style.top = (blk.y1 * scale) + "px";
+      el.style.width = Math.max(20, (blk.x2 - blk.x1) * scale) + "px";
+      el.style.height = Math.max(20, (blk.y2 - blk.y1) * scale) + "px";
+      if (blk.angle && Math.abs(blk.angle) >= 0.5) {
+        el.style.transform = `rotate(${blk.angle}deg)`;
+      }
+
+      const fam = fontFamilyByPath[blk.font_path] || "MangaSelectedFont";
+
+      const badge = document.createElement("div");
+      badge.className = "box-badge";
+      badge.textContent = "#" + blk.id + " · " + (blk.style || "dialogue") + " (" + blk.font_size + "px)";
+      el.appendChild(badge);
+
+      if (blk.ai_replaced) {
+        const pill = document.createElement("div");
+        pill.className = "ai-pill";
+        pill.textContent = "AI 이미지 교체됨";
+        el.appendChild(pill);
+      }
+
+      if (blk.id === editingId) {
+        el.classList.add("editing");
+        const ta = document.createElement("textarea");
+        ta.className = "box-textarea";
+        ta.value = blk.translated;
+        ta.style.fontSize = Math.max(9, blk.font_size * scale) + "px";
+        ta.style.fontFamily = `"${fam}", "MangaSelectedFont", "Malgun Gothic", sans-serif`;
+        ta.style.color = blk.text_color || "#000000";
+        ta.addEventListener("mousedown", e => e.stopPropagation());
+        ta.addEventListener("blur", () => {
+          blk.translated = ta.value.trim();
+          editingId = null;
+          renderBoxes();
+        });
+        ta.addEventListener("keydown", e => {
+          if (e.key === "Escape") {
+            blk.translated = ta.value.trim();
+            editingId = null;
+            renderBoxes();
+          }
+        });
+        el.appendChild(ta);
+        setTimeout(() => { ta.focus(); ta.select(); }, 0);
+      } else {
+        const content = document.createElement("div");
+        content.className = "box-content";
+        content.textContent = blk.translated || "(빈 대사)";
+        content.style.fontSize = Math.max(8, blk.font_size * scale) + "px";
+        content.style.fontFamily = `"${fam}", "MangaSelectedFont", "Malgun Gothic", sans-serif`;
+        content.style.color = blk.text_color || "#000000";
+        content.style.textShadow = buildTextShadow(blk.stroke_color, blk.stroke_width);
+        el.appendChild(content);
+
+        // 8방향 리사이즈 핸들
+        for (const dir of ["nw", "ne", "sw", "se", "n", "s", "w", "e"]) {
+          const h = document.createElement("div");
+          h.className = "handle " + dir;
+          h.dataset.dir = dir;
+          h.addEventListener("mousedown", e => startResize(e, blk, dir));
+          el.appendChild(h);
+        }
+      }
+
+      // 클릭 선택 및 드래그 이동
+      el.addEventListener("mousedown", e => {
+        if (editingId === blk.id) return;
+        if (e.target.classList.contains("handle")) return;
+        e.stopPropagation();
+        selectedId = blk.id;
+        renderBoxes();
+        startDrag(e, blk);
+      });
+
+      // 더블클릭 인라인 텍스트 편집
+      el.addEventListener("dblclick", e => {
+        e.stopPropagation();
+        selectedId = blk.id;
+        editingId = blk.id;
+        renderBoxes();
+      });
+
+      // 선택된 박스 위에서 마우스 휠로 1px 단위 폰트 크기 조절
+      el.addEventListener("wheel", e => {
+        if (editingId === blk.id) return;
+        e.preventDefault();
+        e.stopPropagation();
+        selectedId = blk.id;
+        const delta = e.deltaY < 0 ? 1 : -1;
+        blk.font_size = Math.max(10, Math.min(80, blk.font_size + delta));
+        renderBoxes();
+      }, { passive: false });
+
+      stage.appendChild(el);
+    }
+
+    syncToolbar();
+  }
+
+  function startDrag(e, blk) {
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const origX1 = blk.x1, origY1 = blk.y1, origX2 = blk.x2, origY2 = blk.y2;
+    const bw = origX2 - origX1, bh = origY2 - origY1;
+
+    function onMove(ev) {
+      const dx = (ev.clientX - startX) / scale;
+      const dy = (ev.clientY - startY) / scale;
+      let nx1 = Math.round(origX1 + dx);
+      let ny1 = Math.round(origY1 + dy);
+      nx1 = Math.max(0, Math.min(imgW - bw, nx1));
+      ny1 = Math.max(0, Math.min(imgH - bh, ny1));
+      blk.x1 = nx1;
+      blk.y1 = ny1;
+      blk.x2 = nx1 + bw;
+      blk.y2 = ny1 + bh;
+      const el = stage.querySelector(`.text-box[data-id="${blk.id}"]`);
+      if (el) {
+        el.style.left = (blk.x1 * scale) + "px";
+        el.style.top = (blk.y1 * scale) + "px";
+      }
+    }
+    function onUp() {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    }
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  }
+
+  function startResize(e, blk, dir) {
+    e.stopPropagation();
+    e.preventDefault();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const orig = { x1: blk.x1, y1: blk.y1, x2: blk.x2, y2: blk.y2 };
+    const minSize = 24;
+
+    function onMove(ev) {
+      const dx = (ev.clientX - startX) / scale;
+      const dy = (ev.clientY - startY) / scale;
+      let { x1, y1, x2, y2 } = orig;
+
+      if (dir.includes("w")) x1 = Math.max(0, Math.min(x2 - minSize, Math.round(orig.x1 + dx)));
+      if (dir.includes("e")) x2 = Math.min(imgW, Math.max(x1 + minSize, Math.round(orig.x2 + dx)));
+      if (dir.includes("n")) y1 = Math.max(0, Math.min(y2 - minSize, Math.round(orig.y1 + dy)));
+      if (dir.includes("s")) y2 = Math.min(imgH, Math.max(y1 + minSize, Math.round(orig.y2 + dy)));
+
+      blk.x1 = x1; blk.y1 = y1; blk.x2 = x2; blk.y2 = y2;
+      const el = stage.querySelector(`.text-box[data-id="${blk.id}"]`);
+      if (el) {
+        el.style.left = (x1 * scale) + "px";
+        el.style.top = (y1 * scale) + "px";
+        el.style.width = ((x2 - x1) * scale) + "px";
+        el.style.height = ((y2 - y1) * scale) + "px";
+      }
+    }
+    function onUp() {
+      window.removeEventListener("mousemove", onMove);
+      window.removeEventListener("mouseup", onUp);
+    }
+    window.addEventListener("mousemove", onMove);
+    window.addEventListener("mouseup", onUp);
+  }
+
+  // 빈 공간 클릭 시 선택 해제
+  stage.addEventListener("mousedown", () => {
+    if (editingId !== null) return;
+    selectedId = null;
+    renderBoxes();
+  });
+
+  // Delete 키로 선택 박스 삭제
+  window.addEventListener("keydown", e => {
+    if (editingId !== null) return;
+    if ((e.key === "Delete" || e.key === "Backspace") && selectedId !== null) {
+      e.preventDefault();
+      blocks = blocks.filter(b => b.id !== selectedId);
+      selectedId = null;
+      renderBoxes();
+    }
+  });
+
+  // 툴바 버튼 이벤트
+  btnAdd.addEventListener("click", () => {
+    const nextId = blocks.reduce((m, b) => Math.max(m, b.id), 0) + 1;
+    const bw = Math.round(imgW * 0.22);
+    const bh = Math.round(imgH * 0.12);
+    const cx = Math.round(imgW * 0.5);
+    const cy = Math.round(imgH * 0.4);
+    blocks.push({
+      id: nextId,
+      original: "",
+      translated: "새 대사를 입력하세요",
+      bbox: [cx - bw / 2, cy - bh / 2, cx + bw / 2, cy + bh / 2],
+      x1: Math.round(cx - bw / 2),
+      y1: Math.round(cy - bh / 2),
+      x2: Math.round(cx + bw / 2),
+      y2: Math.round(cy + bh / 2),
+      font_size: 26,
+      label: "text_bubble",
+      style: "dialogue",
+      font_path: styleFontsMap["dialogue"] || (availableFonts[0] ? availableFonts[0].path : ""),
+      angle: 0,
+      vertical: false,
+      ai_replaced: false,
+      dark: false,
+      text_color: "#000000",
+      stroke_color: null,
+      stroke_width: 0,
+    });
+    selectedId = nextId;
+    editingId = nextId;
+    renderBoxes();
+  });
+
+  btnDelete.addEventListener("click", () => {
+    if (selectedId === null) return;
+    blocks = blocks.filter(b => b.id !== selectedId);
+    selectedId = null;
+    renderBoxes();
+  });
+
+  function setFontSize(val) {
+    const sel = getSelected();
+    if (!sel) return;
+    sel.font_size = Math.max(10, Math.min(80, Number(val)));
+    renderBoxes();
+  }
+  btnFontDown.addEventListener("click", () => { const s = getSelected(); if (s) setFontSize(s.font_size - 1); });
+  btnFontUp.addEventListener("click", () => { const s = getSelected(); if (s) setFontSize(s.font_size + 1); });
+  fontSlider.addEventListener("input", e => setFontSize(e.target.value));
+  colorPicker.addEventListener("input", e => {
+    const sel = getSelected();
+    if (!sel) return;
+    sel.text_color = e.target.value.toUpperCase();
+    renderBoxes();
+  });
+  styleSelect.addEventListener("change", e => {
+    const sel = getSelected();
+    if (!sel) return;
+    const st = e.target.value;
+    sel.style = st;
+    if (styleFontsMap[st]) sel.font_path = styleFontsMap[st];
+    if (st === "shout" || st === "sfx_heavy") {
+      sel.stroke_width = Math.max(3, sel.stroke_width || 0);
+      if (!sel.stroke_color) sel.stroke_color = "#FFFFFF";
+    }
+    renderBoxes();
+  });
+  fontSelect.addEventListener("change", e => {
+    const sel = getSelected();
+    if (!sel) return;
+    sel.font_path = e.target.value;
+    renderBoxes();
+  });
+  angleSlider.addEventListener("input", e => {
+    const sel = getSelected();
+    if (!sel) return;
+    sel.angle = Number(e.target.value);
+    renderBoxes();
+  });
+  btnToggleVertical.addEventListener("click", () => {
+    const sel = getSelected();
+    if (!sel) return;
+    sel.vertical = !sel.vertical;
+    if (sel.vertical) {
+      sel.angle = 0;
+      const pret = availableFonts.find(f => /pretendard/i.test(f.name));
+      if (pret) sel.font_path = pret.path;
+      if (!sel.text_color || sel.text_color.toUpperCase() === "#000000" || sel.text_color.toUpperCase() === "#111111") {
+        sel.text_color = "#222222";
+      }
+    }
+    renderBoxes();
+  });
+
+  // [AI로 자연스럽게 교체] -> POST /api/editor/ai-replace
+  btnAiReplace.addEventListener("click", async () => {
+    const sel = getSelected();
+    if (!sel) return;
+    btnAiReplace.disabled = true;
+    const prev = btnAiReplace.textContent;
+    btnAiReplace.textContent = "AI 교체 중...";
+    try {
+      const resp = await fetch(getApiBase() + "/api/editor/ai-replace", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          session_id: sessionId,
+          mode: targetMode,
+          page_index: pageIndex,
+          box_id: sel.id,
+          translated_text: sel.translated,
+          prompt_hint: "",
+        }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok || !data.ok) {
+        throw new Error(data.detail || data.message || ("HTTP " + resp.status));
+      }
+      sel.ai_replaced = true;
+      if (data.cleaned_data_uri) {
+        bgImg.src = data.cleaned_data_uri;
+      }
+      renderBoxes();
+      showToast("AI 교체 완료! (배경과 자연스럽게 합성됨)", false);
+      triggerParentRefresh();
+    } catch (err) {
+      showToast("AI 교체 실패: " + (err && err.message ? err.message : String(err)), true);
+    } finally {
+      btnAiReplace.textContent = prev;
+      syncToolbar();
+    }
+  });
+
+  // [원본 복구] -> POST /api/editor/ai-restore
+  btnAiRestore.addEventListener("click", async () => {
+    const sel = getSelected();
+    if (!sel) return;
+    btnAiRestore.disabled = true;
+    try {
+      const resp = await fetch(getApiBase() + "/api/editor/ai-restore", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          session_id: sessionId,
+          mode: targetMode,
+          page_index: pageIndex,
+          box_id: sel.id,
+        }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok || !data.ok) {
+        throw new Error(data.detail || data.message || ("HTTP " + resp.status));
+      }
+      sel.ai_replaced = false;
+      if (data.cleaned_data_uri) {
+        bgImg.src = data.cleaned_data_uri;
+      }
+      renderBoxes();
+      showToast("원본 클린본으로 복구 완료!", false);
+      triggerParentRefresh();
+    } catch (err) {
+      showToast("복구 실패: " + (err && err.message ? err.message : String(err)), true);
+    } finally {
+      syncToolbar();
+    }
+  });
+
+  // [편집 내용 적용/저장] -> FastAPI POST /api/editor/save 직접 전송 후 Gradio 새로고침 트리거
+  btnApply.addEventListener("click", async () => {
+    if (editingId !== null) {
+      const ta = stage.querySelector(".box-textarea");
+      const sel = blocks.find(b => b.id === editingId);
+      if (ta && sel) sel.translated = ta.value.trim();
+      editingId = null;
+      renderBoxes();
+    }
+
+    const exported = blocks.map(b => ({
+      id: b.id,
+      original: b.original,
+      translated: b.translated,
+      bbox: b.bbox,
+      typeset_box: [Math.round(b.x1), Math.round(b.y1), Math.round(b.x2), Math.round(b.y2)],
+      font_size: Math.round(b.font_size),
+      label: b.label,
+      style: b.style || "dialogue",
+      font_path: b.font_path || null,
+      angle: Number(b.angle || 0),
+      vertical: Boolean(b.vertical || false),
+      ai_replaced: Boolean(b.ai_replaced || false),
+      text_color: b.text_color || "#000000",
+      stroke_color: b.stroke_color || null,
+      stroke_width: Number(b.stroke_width ?? 0),
+      manual_override: true,
+    }));
+
+    btnApply.disabled = true;
+    const prevLabel = btnApply.textContent;
+    btnApply.textContent = "저장 중...";
+
+    try {
+      const resp = await fetch(getApiBase() + "/api/editor/save", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          session_id: sessionId,
+          mode: targetMode,
+          page_index: pageIndex,
+          boxes: exported,
+        }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok || !data.ok) {
+        throw new Error(data.detail || data.message || ("HTTP " + resp.status));
+      }
+
+      showToast("저장 완료! (" + data.rendered_count + "개 말풍선 반영)", false);
+      triggerParentRefresh();
+    } catch (err) {
+      showToast("저장 실패: " + (err && err.message ? err.message : String(err)), true);
+    } finally {
+      btnApply.disabled = false;
+      btnApply.textContent = prevLabel;
+    }
+  });
+
+  bgImg.onload = () => renderBoxes();
+  window.addEventListener("resize", () => renderBoxes());
+  bgImg.src = INIT_DATA.bg_data_uri;
+})();
+</script>
+</body>
+</html>

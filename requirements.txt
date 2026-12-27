@@ -1,5 +1,5 @@
 # ==============================================================================
-# 일본어 만화 자동 역식 스튜디오 (v3.0) - 필수 패키지 목록
+# 일본어 만화 자동 역식 스튜디오 (v4.0.0) - 필수 패키지 목록
 # ==============================================================================
 # [1단계] 먼저 본인의 NVIDIA GPU 환경에 맞는 PyTorch(CUDA)를 설치하세요:
 #   pip install torch torchvision --index-url https://download.pytorch.org/whl/cu124
@@ -31,7 +31,8 @@ google-genai>=3.8.0
 python-dotenv>=1.0.0
 requests>=2.31.0
 
-# [웹 UI & 마우스 편집기 백엔드] FastAPI + Uvicorn + Gradio
+# [웹 UI & 데스크톱 앱 창 / 마우스 편집기 백엔드] FastAPI + Uvicorn + Gradio + pywebview
 fastapi>=0.115.0
 uvicorn>=0.30.0
 gradio>=5.0.0
+pywebview>=5.0

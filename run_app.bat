@@ -4,10 +4,10 @@ cd /d "%~dp0"
 
 echo ============================================================
 echo   NAZUNA - Neural Auto Zone Understanding ^& Narrative Adapter
-echo   일본어 만화 자동 역식 스튜디오 (v3.0)
+echo   일본어 만화 자동 역식 스튜디오 (v4.0.0 Desktop App)
 echo ============================================================
 
-if exist ".venv\Scripts\python.exe" goto :run_app
+if exist ".venv\Scripts\python.exe" goto :check_webview
 
 echo [최초 실행] 가상환경 및 필수 패키지를 자동으로 설치합니다. (약 3~5분 소요)
 where python >nul 2>nul
@@ -31,7 +31,15 @@ echo [3/4] 필수 패키지(requirements.txt) 설치 중...
 echo [4/4] Pillow / NumPy 최신 호환 버전 맞추는 중...
 ".venv\Scripts\pip.exe" install --upgrade "Pillow>=11.0.0" "numpy>=2.0.2"
 
-echo [완료] 최초 설치가 끝났습니다! 이제 앱을 실행합니다.
+echo [완료] 최초 설치가 끝났습니다! 이제 NAZUNA 데스크톱 앱을 실행합니다.
+goto :run_app
+
+:check_webview
+".venv\Scripts\python.exe" -c "import webview" >nul 2>nul
+if errorlevel 1 (
+    echo [업데이트] 전용 데스크톱 앱 창 모듈^(pywebview^)을 설치합니다...
+    ".venv\Scripts\pip.exe" install "pywebview>=5.0"
+)
 goto :run_app
 
 :no_python
@@ -47,7 +55,8 @@ pause
 exit /b 1
 
 :run_app
-echo   브라우저가 자동으로 열리지 않으면 http://127.0.0.1:7860 으로 접속하세요.
+echo   NAZUNA 전용 프로그램 창을 열고 있습니다...
+echo   (창을 닫으면 백그라운드 서버도 자동으로 종료됩니다.)
 echo ============================================================
-".venv\Scripts\python.exe" app.py
-pause
+".venv\Scripts\python.exe" desktop_app.py
+if errorlevel 1 pause

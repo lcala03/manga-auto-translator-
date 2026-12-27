@@ -64,6 +64,7 @@ from modules.typeset_module import (
     DEFAULT_FONTS_DIR,
     MangaTypesetter,
     apply_margin_layout_and_padding,
+    deduplicate_translated_blocks,
     ensure_default_manga_fonts,
     list_available_korean_fonts,
     resolve_style_fonts,
@@ -426,6 +427,7 @@ window.addEventListener("message", function (event) {
   if (btn) setTimeout(() => btn.click(), 50);
 });
 </script>
+<link rel="icon" type="image/png" href="/static/nazuna_icon.png" />
 """
 
 
@@ -854,6 +856,13 @@ def _process_single_page_core(
                 "translations": blocks_for_typeset,
             }
             translate_note = f"번역 오류 → 원문 임시 표시 (`{exc}`)"
+
+    # 3.4) 번역 직후 근접 동일/유사 대사 중복 블록 자동 삭제
+    if blocks_for_typeset:
+        blocks_for_typeset = deduplicate_translated_blocks(
+            blocks_for_typeset,
+            cleaned_image_path=cleaned_path,
+        )
 
     # 3.5) 선택 옵션: 큰 제목/효과음 자동 AI 이미지 교체 (기본값 꺼짐)
     if auto_ai_replace and blocks_for_typeset:
@@ -1471,6 +1480,13 @@ def run_batch_pipeline(
             continue
 
         try:
+            # 번역 직후 근접 동일/유사 대사 중복 블록 자동 삭제
+            if rec["blocks"]:
+                rec["blocks"] = deduplicate_translated_blocks(
+                    rec["blocks"],
+                    cleaned_image_path=rec["cleaned_path"],
+                )
+
             trans_json_path = rec["page_dir"] / "translated_result.json"
             with open(trans_json_path, "w", encoding="utf-8") as f:
                 json.dump(
@@ -1801,7 +1817,7 @@ def build_ui() -> gr.Blocks:
     sample_file = DEFAULT_SAMPLES_DIR / "test.png"
     has_env_gemini_key = bool(os.getenv("GEMINI_API_KEY"))
 
-    with gr.Blocks(title="NAZUNA — Manga Auto Studio") as demo:
+    with gr.Blocks(title="NAZUNA v4.0.0 — Manga Auto Studio") as demo:
         state_session_id = gr.State(value=None)
         state_cleaned_path = gr.State(value=None)
         state_blocks_meta = gr.State(value=[])
@@ -1816,6 +1832,7 @@ def build_ui() -> gr.Blocks:
               <div class="manga-header-title" style="flex-direction:column; align-items:flex-start; gap:3px;">
                 <div style="display:flex; align-items:baseline; gap:10px; flex-wrap:wrap;">
                   <h1 style="font-size:30px; letter-spacing:0.06em;">NAZUNA</h1>
+                  <span class="manga-badge dark" style="font-size:11px; padding:2px 8px;">v4.0.0</span>
                   <span class="manga-header-sub" style="text-transform:none; color:#444444; font-size:12.5px;">일본어 만화 자동 역식 스튜디오</span>
                 </div>
                 <span class="manga-header-sub" style="text-transform:none; letter-spacing:0.02em; font-weight:500; color:#555555;">
@@ -2328,7 +2345,7 @@ def create_fastapi_app(demo: gr.Blocks) -> FastAPI:
     """
     FastAPI 앱에 `/static` 정적 경로 및 `POST /api/editor/*` 엔드포인트를 등록하고 Gradio UI를 루트(`/`)에 마운트합니다.
     """
-    api = FastAPI(title="NAZUNA — Manga Auto Studio API")
+    api = FastAPI(title="NAZUNA v4.0.0 — Manga Auto Studio API")
     if STATIC_DIR.is_dir():
         api.mount("/static", StaticFiles(directory=str(STATIC_DIR)), name="static")
 

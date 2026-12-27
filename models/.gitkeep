@@ -1,0 +1,2 @@
+# 이 폴더에 텍스트 탐지 모델(comic-text-detector.onnx) 및 추후 LaMa 인페인팅 모델 가중치가 저장됩니다.
+# ocr_module.py 최초 실행 시 Hugging Face에서 comic-text-detector.onnx가 자동으로 다운로드됩니다.
