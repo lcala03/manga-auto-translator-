@@ -7,11 +7,19 @@
 
 ---
 
-## 주요 기능 (v4.0.0)
+## v4.0.0 주요 업데이트
 
-### 0. 전용 Windows 데스크톱 앱 창 (`pywebview`) & 중복 대사 차단 2중 안전장치
-- **독립 데스크톱 프로그램 창 (`desktop_app.py`, `run_app.bat`)**: 외부 브라우저 탭 없이 전용 Windows 앱 창으로 실행되며, 창을 닫으면 로컬 서버가 자동 종료됩니다. 바탕화면 바로가기·앱 창·작업 표시줄·파비콘에 NAZUNA 전용 아이콘이 적용됩니다.
-- **중복 대사 차단 2중 안전장치**: 번역 직후 근접 동일/유사 대사 자동 삭제(`deduplicate_translated_blocks`) + 식자 직전 정면 충돌(40%↑) 중복 스킵 및 정상 대사 미세 충돌 해소 로직으로 말풍선 중복 겹침을 원천 차단합니다.
+- **웹 브라우저 없이 Windows 전용 데스크톱 앱 창으로 실행 (`desktop_app.py`, `run_app.bat`)**
+  - 크롬/엣지 등 웹 브라우저 탭으로 들어가지 않고, 주소창 없는 **Windows 독립 프로그램 창(`pywebview`)** 안에서 바로 NAZUNA를 실행합니다.
+  - 앱 창을 닫으면 백그라운드 로컬 서버도 자동으로 깔끔하게 종료됩니다.
+- **NAZUNA 전용 앱 아이콘 적용 (`static/nazuna_icon.ico`, `static/nazuna_icon.png`)**
+  - 바탕화면 바로가기, Windows 앱 창 타이틀바, 작업 표시줄, 파비콘에 나즈나 전용 아이콘이 모두 적용되었습니다.
+- **중복 대사 차단 2중 안전장치**
+  - 번역 직후 근접 동일/유사 대사 자동 삭제(`deduplicate_translated_blocks`) + 식자 직전 정면 충돌(40%↑) 중복 스킵 및 정상 대사 미세 충돌 해소 로직으로 말풍선 중복 겹침을 원천 차단합니다.
+
+---
+
+## 주요 기능 (v4.0.0)
 
 ### 1. AI 말풍선·대사 정밀 탐지 (`RT-DETR-v2` + `manga-ocr`)
 - Hugging Face **`ogkalu/comic-text-and-bubble-detector`** (RT-DETR-v2, PyTorch CUDA)로 `bubble` / `text_bubble` / `text_free`를 정확히 분리 탐지합니다.
@@ -54,7 +62,7 @@
 1. [Python 3.10 ~ 3.12](https://www.python.org/downloads/)가 설치되어 있는지 확인하세요. *(설치 시 `Add Python to PATH` 체크 필수)*
 2. 압축을 푼 폴더에서 **`run_app.bat`을 더블클릭**하세요.
    - 최초 1회 실행 시 `.venv` 가상환경 생성 → PyTorch(CUDA) → 필수 패키지 설치까지 자동으로 진행됩니다. (약 3~5분 소요, 두 번째 실행부터는 바로 켜집니다.)
-3. 브라우저에 `http://127.0.0.1:7860`이 열리면, 화면 상단에 본인의 [Google AI Studio Gemini API 키](https://aistudio.google.com/apikey)를 입력하거나 로컬 [Ollama](https://ollama.com/)를 선택해 바로 사용하세요.
+3. 웹 브라우저 없이 **NAZUNA 전용 Windows 앱 창**이 바로 열리면, 화면 상단에 본인의 [Google AI Studio Gemini API 키](https://aistudio.google.com/apikey)를 입력하거나 로컬 [Ollama](https://ollama.com/)를 선택해 바로 사용하세요. *(앱 창을 닫으면 서버도 자동 종료됩니다.)*
 
 ---
 
@@ -77,17 +85,17 @@ pip install -r requirements.txt
 pip install --upgrade "Pillow>=11.0.0" "numpy>=2.0.2"
 ```
 
-### 3. API 키 설정 (선택 — 웹 화면에서도 입력 가능)
+### 3. API 키 설정 (선택 — 앱 화면에서도 입력 가능)
 `.env.example`을 `.env`로 복사한 뒤 [Google AI Studio](https://aistudio.google.com/apikey)에서 발급받은 Gemini API 키를 넣거나, 로컬 [Ollama](https://ollama.com/)를 사용하세요.
 
-### 4. 웹 앱 실행
+### 4. 데스크톱 앱 실행
 ```powershell
-python app.py
+python desktop_app.py
 ```
-또는 `run_app.bat`을 더블클릭하면 브라우저에서 `http://127.0.0.1:7860`이 자동으로 열립니다.
+또는 `run_app.bat`을 더블클릭하면 웹 브라우저 없이 **NAZUNA 전용 Windows 앱 창**으로 바로 실행됩니다. *(웹 브라우저로 열고 싶을 때만 `python app.py` 실행)*
 
 ---
 
 ## 보안 안내
 - 본 저장소에는 개인 API 키(`.env`)나 용어집(`glossary.txt`)이 포함되어 있지 않습니다.
-- 웹 UI에서 입력한 API 키는 서버 디스크에 저장되지 않습니다.
+- 앱 UI에서 입력한 API 키는 서버 디스크에 저장되지 않습니다.
