@@ -61,9 +61,13 @@
 
 ## 설치 및 실행 방법 (Windows 기준)
 
-### 방법 1: 독립 실행형 설치 파일(`NAZUNA-Setup.exe`) 또는 포터블 실행 — Python 불필요 (가장 쉬움)
-- **설치형 (`NAZUNA-Setup.exe`):** 설치 파일을 더블클릭해 설치하면 바탕화면·시작 메뉴에 **NAZUNA** 아이콘이 생성되며, 클릭 즉시 웹 브라우저 없이 전용 Windows 앱 창으로 실행됩니다.
-- **무설치 포터블형 (`NAZUNA-Portable`):** 압축을 푼 뒤 **`NAZUNA.vbs`**(콘솔 창 없음)를 더블클릭해 바로 실행합니다. *(문제 해결이 필요할 때는 `NAZUNA_debug.bat` 실행)*
+### 방법 1: 독립 실행형 설치 파일(`NAZUNA-Setup.exe`) 실행 — Python 불필요 (가장 쉬움)
+1. [Releases (`v4.0.0`)](https://github.com/lcala03/manga-auto-translator-/releases/tag/v4.0.0) 페이지에서 아래 **3개 파일을 모두 같은 폴더**에 다운로드하세요:
+   - `NAZUNA-Setup.exe`
+   - `NAZUNA-Setup-1.bin`
+   - `NAZUNA-Setup-2.bin`
+2. **`NAZUNA-Setup.exe`만 더블클릭**해 설치하면 바탕화면·시작 메뉴에 **NAZUNA** 아이콘이 생성되며, 클릭 즉시 웹 브라우저 없이 전용 Windows 앱 창으로 실행됩니다.
+- **무설치 포터블형 (`NAZUNA-Portable`):** 포터블 폴더의 **`NAZUNA.vbs`**(콘솔 창 없음)를 더블클릭해 바로 실행합니다. *(문제 해결 시 `NAZUNA_debug.bat` 실행)*
 - NVIDIA GPU가 없는 PC에서도 자동으로 **CPU 모드**로 전환되어 정상 동작합니다.
 
 ---
