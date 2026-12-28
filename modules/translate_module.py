@@ -35,13 +35,15 @@ from PIL import Image
 if __package__ is None or __package__ == "":
     sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from modules.ocr_module import DEFAULT_OUTPUTS_DIR, PROJECT_ROOT, OCRPipelineResult, TextBlock
+from modules.ocr_module import DATA_ROOT, DEFAULT_OUTPUTS_DIR, PROJECT_ROOT, OCRPipelineResult, TextBlock
 
 
 # ==============================================================================
 # 환경 변수(.env) 로드 및 기본 모델 설정 상수 (손쉽게 변경 가능)
 # ==============================================================================
-load_dotenv(PROJECT_ROOT / ".env")
+load_dotenv(DATA_ROOT / ".env")
+if DATA_ROOT != PROJECT_ROOT and (PROJECT_ROOT / ".env").is_file():
+    load_dotenv(PROJECT_ROOT / ".env", override=False)
 
 TranslationEngine = Literal["gemini", "ollama"]
 
@@ -49,7 +51,7 @@ DEFAULT_ENGINE: TranslationEngine = os.getenv("TRANSLATE_ENGINE", "gemini").stri
 DEFAULT_GEMINI_MODEL: str = os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
 DEFAULT_OLLAMA_MODEL: str = os.getenv("OLLAMA_MODEL", "gemma4:12b")
 DEFAULT_OLLAMA_URL: str = os.getenv("OLLAMA_URL", "http://localhost:11434/api/chat")
-DEFAULT_GLOSSARY_PATH: Path = PROJECT_ROOT / "glossary.txt"
+DEFAULT_GLOSSARY_PATH: Path = DATA_ROOT / "glossary.txt"
 
 # 일본어 히라가나(\u3040-\u309F), 가타카나(\u30A0-\u30FF), 한자(\u4E00-\u9FFF) 잔류 감지 정규식
 _JP_KANJI_RE = re.compile(r"[\u3040-\u309F\u30A0-\u30FF\u4E00-\u9FFF]")
@@ -373,7 +375,13 @@ class MangaTranslator:
 
         self.engine: TranslationEngine = normalized_engine  # type: ignore[assignment]
         self.gemini_model = gemini_model
-        self.gemini_api_key = gemini_api_key or os.getenv("GEMINI_API_KEY")
+        raw_key = (gemini_api_key or os.getenv("GEMINI_API_KEY") or "").strip()
+        if raw_key and any(
+            tok in raw_key.lower()
+            for tok in ("your_gemini_api_key", "your_api_key", "api_key_here", "placeholder", "여기에", "발급받은")
+        ):
+            raw_key = ""
+        self.gemini_api_key = raw_key or None
         self.ollama_model = ollama_model
         self.ollama_url = ollama_url
         self.timeout_seconds = timeout_seconds
@@ -421,10 +429,46 @@ class MangaTranslator:
             f"{MANGA_TRANSLATION_SYSTEM_PROMPT}"
         )
 
-    def _build_user_prompt(self, payload_items: List[Dict[str, Any]]) -> str:
+    @staticmethod
+    def _format_previous_context(
+        previous_context: Optional[Sequence[str]],
+        max_lines: int = 8,
+    ) -> str:
+        """
+        다중 페이지 일괄 번역 시 직전 페이지의 번역된 대사 마지막 5~10줄(기본 8줄)을
+        참고용 문맥 블록으로 포맷합니다. 이전 대사가 출력에 중복되지 않도록 강한 제약을 포함합니다.
+        """
+        if not previous_context:
+            return ""
+        cleaned_lines = [
+            re.sub(r"\s+", " ", str(line)).strip()
+            for line in previous_context
+            if str(line or "").strip()
+        ]
+        if not cleaned_lines:
+            return ""
+        tail = cleaned_lines[-max(5, min(10, int(max_lines))):]
+        bullet_block = "\n".join(f"- {ln}" for ln in tail)
+        return (
+            "[이전 페이지 문맥 (참고용 — 절대 출력에 포함하지 말 것)]\n"
+            f"{bullet_block}\n\n"
+            "[중요 제약]\n"
+            "- 위 [이전 페이지 문맥]은 직전 페이지의 한국어 대화 흐름과 캐릭터 말투(반말/존댓말) 일관성을 유지하기 위한 참고 자료야.\n"
+            "- 위 이전 페이지 대사를 번역 결과 JSON에 절대 중복 출력하거나 포함하지 말고, "
+            "오직 아래 [이번에 번역할 대사 목록]의 항목들만 정확히 같은 id와 개수로 번역해 출력해.\n\n"
+        )
+
+    def _build_user_prompt(
+        self,
+        payload_items: List[Dict[str, Any]],
+        previous_context: Optional[Sequence[str]] = None,
+    ) -> str:
         """페이지 전체 대사 JSON 배열을 담은 사용자 프롬프트를 생성합니다."""
         input_json = json.dumps(payload_items, ensure_ascii=False, indent=2)
+        ctx_prefix = self._format_previous_context(previous_context)
         return (
+            f"{ctx_prefix}"
+            f"[이번에 번역할 대사 목록 (총 {len(payload_items)}개)]\n"
             f"아래는 일본 만화 페이지의 대사 목록(총 {len(payload_items)}개)이야.\n"
             "전체 문맥과 캐릭터 말투를 자연스럽게 연결해서 한국어 만화 구어체로 번역하고, "
             f"반드시 정확히 {len(payload_items)}개 항목을 가진 JSON 배열로만 응답해 줘.\n\n"
@@ -481,11 +525,18 @@ class MangaTranslator:
             f"{OLLAMA_TRANSLATION_SYSTEM_PROMPT}"
         )
 
-    def _build_ollama_user_prompt(self, source_blocks: List[Dict[str, Any]]) -> str:
+    def _build_ollama_user_prompt(
+        self,
+        source_blocks: List[Dict[str, Any]],
+        previous_context: Optional[Sequence[str]] = None,
+    ) -> str:
         """로컬 모델이 가장 잘 파싱하는 단순 {"1": "원문", "2": "원문"} JSON 객체 프롬프트를 생성합니다."""
         input_dict = {str(blk["id"]): str(blk["text"]).strip() for blk in source_blocks}
         input_json = json.dumps(input_dict, ensure_ascii=False, indent=2)
+        ctx_prefix = self._format_previous_context(previous_context)
         return (
+            f"{ctx_prefix}"
+            f"[이번에 번역할 대사 목록 (총 {len(input_dict)}개)]\n"
             f"아래 {len(input_dict)}개의 일본어 만화 대사를 자연스러운 한국어 구어체로 번역해 줘.\n"
             "반드시 같은 번호 키를 가진 단순 JSON 객체({\"1\": \"번역문\", \"2\": \"번역문\"})로만 답해.\n\n"
             f"{input_json}"
@@ -870,6 +921,7 @@ class MangaTranslator:
         save_output: bool = True,
         raise_on_parse_error: bool = False,
         vision_image_paths: Optional[Sequence[str | Path]] = None,
+        previous_context: Optional[Sequence[str]] = None,
     ) -> TranslationResult:
         """
         한 페이지의 텍스트 블록 리스트를 문맥 기반으로 일괄 번역합니다.
@@ -913,15 +965,17 @@ class MangaTranslator:
         if not normalized_blocks:
             translated_blocks: List[TranslatedBlock] = []
         else:
+            prev_ctx_count = len([x for x in (previous_context or []) if str(x or "").strip()])
+            ctx_tag = f", prev_context={min(8, prev_ctx_count)}줄" if prev_ctx_count else ""
             if self.engine == "gemini":
                 payload_items = [
                     {"id": blk["id"], "original": blk["text"]}
                     for blk in normalized_blocks
                 ]
-                user_prompt = self._build_user_prompt(payload_items)
+                user_prompt = self._build_user_prompt(payload_items, previous_context=previous_context)
                 print(
                     f"[MangaTranslator] 번역 요청 중... "
-                    f"(engine={self.engine}, model={self.active_model_name}, blocks={len(payload_items)}개)",
+                    f"(engine={self.engine}, model={self.active_model_name}, blocks={len(payload_items)}개{ctx_tag})",
                     flush=True,
                 )
                 v_paths = list(vision_image_paths) if vision_image_paths else ([image_path] if image_path else None)
@@ -938,10 +992,10 @@ class MangaTranslator:
                 # 일본어(히라가나·가타카나)·한자 잔류 항목 자동 감지 및 최대 2회 재번역
                 translated_blocks = self._retry_japanese_leftovers(translated_blocks, max_retries=2)
             else:
-                ollama_prompt = self._build_ollama_user_prompt(normalized_blocks)
+                ollama_prompt = self._build_ollama_user_prompt(normalized_blocks, previous_context=previous_context)
                 print(
                     f"[MangaTranslator] 번역 요청 중... "
-                    f"(engine=ollama, model={self.active_model_name}, blocks={len(normalized_blocks)}개)",
+                    f"(engine=ollama, model={self.active_model_name}, blocks={len(normalized_blocks)}개{ctx_tag})",
                     flush=True,
                 )
                 raw_response = self._call_ollama(ollama_prompt, expected_count=len(normalized_blocks))

@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import sys
 from dataclasses import asdict, dataclass, field
@@ -39,9 +40,31 @@ from transformers import AutoImageProcessor, AutoModelForObjectDetection
 # 기본 경로 및 모델 상수
 # ==============================================================================
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-DEFAULT_MODELS_DIR = PROJECT_ROOT / "models"
+
+
+def _resolve_writable_data_root() -> Path:
+    """
+    `PROJECT_ROOT`에 쓰기 권한이 있으면 그대로 사용하고,
+    `C:\\Program Files\\NAZUNA` 같은 읽기 전용 경로에 설치된 경우
+    `%LOCALAPPDATA%\\NAZUNA`를 사용자 데이터 루트로 자동 반환합니다.
+    """
+    try:
+        test_dir = PROJECT_ROOT / "outputs"
+        test_dir.mkdir(parents=True, exist_ok=True)
+        probe = test_dir / ".write_probe"
+        probe.write_text("ok", encoding="utf-8")
+        probe.unlink(missing_ok=True)
+        return PROJECT_ROOT
+    except Exception:
+        base = Path(os.getenv("LOCALAPPDATA") or Path.home()) / "NAZUNA"
+        base.mkdir(parents=True, exist_ok=True)
+        return base
+
+
+DATA_ROOT = _resolve_writable_data_root()
+DEFAULT_MODELS_DIR = DATA_ROOT / "models"
 DEFAULT_SAMPLES_DIR = PROJECT_ROOT / "samples"
-DEFAULT_OUTPUTS_DIR = PROJECT_ROOT / "outputs"
+DEFAULT_OUTPUTS_DIR = DATA_ROOT / "outputs"
 
 # Hugging Face 만화 전용 RT-DETR-v2 말풍선/텍스트 탐지 모델
 RTDETR_MODEL_ID = "ogkalu/comic-text-and-bubble-detector"
@@ -130,9 +153,14 @@ def _imwrite_unicode(output_path: str | Path, image: np.ndarray) -> None:
 
 
 def get_best_device(force_cpu: bool = False) -> str:
-    """CUDA GPU 사용 가능 여부를 확인해 'cuda' 또는 'cpu'를 반환합니다."""
-    if not force_cpu and torch.cuda.is_available():
-        return "cuda"
+    """CUDA GPU 사용 가능 여부를 안전하게 확인해 'cuda' 또는 'cpu'를 반환합니다."""
+    if force_cpu:
+        return "cpu"
+    try:
+        if torch.cuda.is_available():
+            return "cuda"
+    except Exception as exc:
+        print(f"[Device] CUDA 확인 중 오류 발생 → CPU 모드로 자동 전환: {exc}", flush=True)
     return "cpu"
 
 
@@ -164,13 +192,28 @@ class ComicTextDetector:
         self.iou_threshold = iou_threshold
         self.device = device or get_best_device()
 
-        print(f"[ComicTextDetector] RT-DETR-v2 모델 로드 중... ({self.model_id}, device={self.device.upper()})")
+        print(
+            f"[ComicTextDetector] RT-DETR-v2 모델 로드 중... ({self.model_id}, device={self.device.upper()})\n"
+            "  ※ 최초 실행 시 AI 모델 파일을 자동 다운로드하며, 네트워크 환경에 따라 1~3분 소요될 수 있습니다.",
+            flush=True,
+        )
         self.processor = AutoImageProcessor.from_pretrained(self.model_id)
         self.model = AutoModelForObjectDetection.from_pretrained(self.model_id)
-        self.model.to(self.device)
+        try:
+            self.model.to(self.device)
+        except Exception as exc:
+            if self.device != "cpu":
+                print(
+                    f"[ComicTextDetector] CUDA 이동 실패({exc}) → CPU 모드로 자동 전환합니다.",
+                    flush=True,
+                )
+                self.device = "cpu"
+                self.model.to("cpu")
+            else:
+                raise
         self.model.eval()
         self.id2label: Dict[int, str] = {int(k): str(v) for k, v in self.model.config.id2label.items()}
-        print(f"[ComicTextDetector] 로드 완료! 클래스={self.id2label}")
+        print(f"[ComicTextDetector] 로드 완료! 클래스={self.id2label}", flush=True)
 
     @staticmethod
     def _nms_class_boxes(
@@ -758,9 +801,24 @@ class MangaOCRPipeline:
             device=self.device,
         )
 
-        print("[MangaOCRPipeline] manga-ocr 모델을 로드하는 중...")
-        self.ocr = MangaOcr(force_cpu=(self.device == "cpu"))
-        print("[MangaOCRPipeline] 모든 모델 로드 완료!")
+        print(
+            "[MangaOCRPipeline] manga-ocr 모델을 로드하는 중... "
+            "(최초 실행 시 모델 자동 다운로드로 1~2분 소요될 수 있습니다)",
+            flush=True,
+        )
+        try:
+            self.ocr = MangaOcr(force_cpu=(self.device == "cpu"))
+        except Exception as exc:
+            if self.device != "cpu":
+                print(
+                    f"[MangaOCRPipeline] manga-ocr CUDA 로드 실패({exc}) → CPU 모드로 자동 전환합니다.",
+                    flush=True,
+                )
+                self.device = "cpu"
+                self.ocr = MangaOcr(force_cpu=True)
+            else:
+                raise
+        print("[MangaOCRPipeline] 모든 모델 로드 완료!", flush=True)
 
     def process_image(
         self,

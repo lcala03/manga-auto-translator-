@@ -109,10 +109,27 @@ class MangaInpainter:
                     "`pip install simple-lama-inpainting` 명령어로 설치해 주세요."
                 ) from exc
 
-            print(f"[MangaInpainter] SimpleLama 모델 로드 중... (device={self.device.upper()})")
-            # simple-lama-inpainting은 torch.device를 인자로 받아 GPU/CPU를 선택합니다.
-            self._lama_model = SimpleLama(device=torch.device(self.device))
-            print("[MangaInpainter] SimpleLama 모델 로드 완료!")
+            print(
+                f"[MangaInpainter] SimpleLama 모델 로드 중... (device={self.device.upper()})\n"
+                "  ※ 최초 실행 시 LaMa 인페인팅 모델(~200MB)을 자동 다운로드합니다.",
+                flush=True,
+            )
+            try:
+                if self.device == "cuda" and not torch.cuda.is_available():
+                    self.device = "cpu"
+                # simple-lama-inpainting은 torch.device를 인자로 받아 GPU/CPU를 선택합니다.
+                self._lama_model = SimpleLama(device=torch.device(self.device))
+            except Exception as exc:
+                if self.device != "cpu":
+                    print(
+                        f"[MangaInpainter] SimpleLama CUDA 로드 실패({exc}) → CPU 모드로 자동 전환합니다.",
+                        flush=True,
+                    )
+                    self.device = "cpu"
+                    self._lama_model = SimpleLama(device=torch.device("cpu"))
+                else:
+                    raise
+            print(f"[MangaInpainter] SimpleLama 모델 로드 완료! (device={self.device.upper()})", flush=True)
         return self._lama_model
 
     def _dilate_mask(self, text_mask: np.ndarray) -> np.ndarray:
@@ -194,6 +211,53 @@ class MangaInpainter:
         mask_bool = mask_u8 > 127
         final_bgr[mask_bool] = result_bgr[mask_bool]
         return final_bgr
+
+    def inpaint_patch(
+        self,
+        image_bgr: np.ndarray,
+        mask_u8: np.ndarray,
+        mode: str = "lama",
+        fill_bgr: Tuple[int, int, int] = (255, 255, 255),
+        roi_pad: int = 64,
+    ) -> np.ndarray:
+        """
+        편집기 수동 지우개 브러시용 부분 인페인팅 메서드.
+
+        Args:
+            image_bgr: 현재 클린본 BGR 이미지 (H, W, 3)
+            mask_u8: 수정할 영역 마스크 (H, W, uint8, 255=수정 대상)
+            mode: "solid"(단색 덮기) 또는 "lama"(선택 영역 LaMa 부분 재인페인팅)
+            fill_bgr: mode=="solid"일 때 채울 BGR 색상
+            roi_pad: LaMa 부분 추론 시 마스크 주변 컨텍스트 패딩(px)
+        """
+        img_h, img_w = image_bgr.shape[:2]
+        if mask_u8.ndim == 3:
+            mask_u8 = cv2.cvtColor(mask_u8, cv2.COLOR_BGR2GRAY)
+        if mask_u8.shape[:2] != (img_h, img_w):
+            mask_u8 = cv2.resize(mask_u8, (img_w, img_h), interpolation=cv2.INTER_NEAREST)
+
+        binary = (mask_u8 > 127).astype(np.uint8) * 255
+        if not np.any(binary > 0):
+            return image_bgr.copy()
+
+        result = image_bgr.copy()
+        if str(mode).strip().lower() == "solid":
+            b, g, r = (int(fill_bgr[0]), int(fill_bgr[1]), int(fill_bgr[2]))
+            result[binary > 0] = np.array([b, g, r], dtype=np.uint8)
+            return result
+
+        # LaMa 부분 재인페인팅: 마스크 bounding box + 컨텍스트 패딩 ROI만 잘라 고속 추론
+        ys, xs = np.where(binary > 0)
+        x1 = max(0, int(xs.min()) - roi_pad)
+        y1 = max(0, int(ys.min()) - roi_pad)
+        x2 = min(img_w, int(xs.max()) + 1 + roi_pad)
+        y2 = min(img_h, int(ys.max()) + 1 + roi_pad)
+
+        roi_img = result[y1:y2, x1:x2]
+        roi_mask = binary[y1:y2, x1:x2]
+        inpainted_roi = self._run_lama(roi_img, roi_mask)
+        result[y1:y2, x1:x2] = inpainted_roi
+        return result
 
     def inpaint(
         self,

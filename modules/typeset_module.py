@@ -196,7 +196,10 @@ def ensure_default_manga_fonts(fonts_dir: str | Path = DEFAULT_FONTS_DIR, timeou
     네트워크 오류나 오프라인 환경에서도 예외를 발생시키지 않고 안전하게 폴백합니다.
     """
     fdir = Path(fonts_dir)
-    fdir.mkdir(parents=True, exist_ok=True)
+    try:
+        fdir.mkdir(parents=True, exist_ok=True)
+    except Exception:
+        return []
     downloaded: List[str] = []
 
     for filename, url in DEFAULT_MANGA_FONTS:

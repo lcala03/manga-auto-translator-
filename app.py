@@ -43,6 +43,7 @@ from modules.ai_inpaint_module import (
 )
 from modules.inpaint_module import MangaInpainter
 from modules.ocr_module import (
+    DATA_ROOT,
     DEFAULT_OUTPUTS_DIR,
     DEFAULT_SAMPLES_DIR,
     PROJECT_ROOT,
@@ -72,6 +73,65 @@ from modules.typeset_module import (
 
 STATIC_DIR = PROJECT_ROOT / "static"
 EDITOR_HTML_PATH = STATIC_DIR / "editor.html"
+
+
+def _is_configured_gemini_key(raw: Optional[str]) -> bool:
+    """`.env` 또는 입력칸의 Gemini API 키가 예시 플레이스홀더가 아닌 실제 키인지 판별합니다."""
+    val = (raw or "").strip()
+    if len(val) < 15:
+        return False
+    low = val.lower()
+    placeholders = (
+        "your_gemini_api_key",
+        "your_api_key",
+        "api_key_here",
+        "placeholder",
+        "example",
+        "changeme",
+        "여기에",
+        "발급받은",
+    )
+    return not any(tok in low for tok in placeholders)
+
+
+def ensure_first_run_files() -> None:
+    """
+    최초 실행 시 `.env`, `glossary.txt` 및 작업 폴더가 없으면 크래시 대신
+    기본 빈 템플릿 파일을 안전하게 자동 생성합니다. (기존 파일이 있으면 절대 덮어쓰지 않음)
+    """
+    for d in (DEFAULT_OUTPUTS_DIR, DATA_ROOT / "models", DATA_ROOT / "fonts"):
+        try:
+            d.mkdir(parents=True, exist_ok=True)
+        except Exception:
+            pass
+
+    env_path = DATA_ROOT / ".env"
+    env_example = PROJECT_ROOT / ".env.example"
+    if not env_path.exists():
+        try:
+            if env_example.is_file():
+                tpl = env_example.read_text(encoding="utf-8")
+                tpl = tpl.replace("GEMINI_API_KEY=your_gemini_api_key_here", "GEMINI_API_KEY=")
+                env_path.write_text(tpl, encoding="utf-8")
+            else:
+                env_path.write_text(
+                    "TRANSLATE_ENGINE=gemini\nGEMINI_API_KEY=\nGEMINI_MODEL=gemini-3.5-flash-lite\n",
+                    encoding="utf-8",
+                )
+            print(f"[NAZUNA 초기화] 기본 설정 파일 생성 완료: {env_path}", flush=True)
+        except Exception as exc:
+            print(f"[NAZUNA 안내] .env 자동 생성 건너뜀: {exc}", flush=True)
+
+    glossary_path = DATA_ROOT / "glossary.txt"
+    if not glossary_path.exists():
+        try:
+            glossary_path.write_text("", encoding="utf-8")
+            print(f"[NAZUNA 초기화] 빈 용어집 파일 생성 완료: {glossary_path}", flush=True)
+        except Exception as exc:
+            print(f"[NAZUNA 안내] glossary.txt 자동 생성 건너뜀: {exc}", flush=True)
+
+
+ensure_first_run_files()
 
 # 서버 측 세션 저장소: FastAPI POST /api/editor/save 와 Gradio UI 간 실시간 동기화용
 _STORE_LOCK = threading.Lock()
@@ -454,6 +514,16 @@ class EditorAiRestoreRequest(BaseModel):
     box_id: int
 
 
+class EditorInpaintPatchRequest(BaseModel):
+    session_id: str
+    mode: str = "batch"
+    page_index: int = 0
+    patch_mode: str = "solid"              # "solid" | "lama" | "restore_image"
+    mask_data_uri: Optional[str] = None    # base64 PNG 마스크 (흰색=수정 영역)
+    fill_color: str = "#FFFFFF"            # patch_mode=="solid" 채우기 Hex 색상
+    image_data_uri: Optional[str] = None   # patch_mode=="restore_image" 복원용 클린본 URI
+
+
 # ==============================================================================
 # 스레드 안전한 모델 싱글톤 캐시 (최초 요청 시 1회만 GPU/메모리에 로드)
 # ==============================================================================
@@ -709,7 +779,19 @@ def _build_editor_iframe_html(
     init_json = json.dumps(init_data, ensure_ascii=False).replace("</", "<\\/")
 
     template = EDITOR_HTML_PATH.read_text(encoding="utf-8")
-    doc = template.replace("__FONT_FACE_CSS__", font_face_css).replace("__INIT_DATA_JSON__", init_json)
+    css_p = STATIC_DIR / "editor.css"
+    js_p = STATIC_DIR / "editor.js"
+    asset_ver = str(
+        int(max(
+            css_p.stat().st_mtime if css_p.is_file() else 0,
+            js_p.stat().st_mtime if js_p.is_file() else 0,
+        ))
+    )
+    doc = (
+        template.replace("__FONT_FACE_CSS__", font_face_css)
+        .replace("__INIT_DATA_JSON__", init_json)
+        .replace("__ASSET_VER__", asset_ver)
+    )
     escaped_doc = html.escape(doc, quote=True)
     return (
         f'<iframe srcdoc="{escaped_doc}" '
@@ -1400,6 +1482,7 @@ def run_batch_pipeline(
             chunks.append(current_chunk)
 
         num_chunks = max(1, len(chunks))
+        prev_page_context: List[str] = []
         for c_idx, chunk in enumerate(chunks, start=1):
             p_start = chunk[0]["idx"]
             p_end = chunk[-1]["idx"]
@@ -1427,6 +1510,7 @@ def run_batch_pipeline(
                         save_output=False,
                         raise_on_parse_error=True,
                         vision_image_paths=chunk_vision_paths,
+                        previous_context=prev_page_context if prev_page_context else None,
                     )
                     trans_by_gid = {tb.id: (tb.translated, tb.style) for tb in trans_res.blocks}
                     for g_i, (rec, blk) in enumerate(mapping, start=1):
@@ -1435,6 +1519,15 @@ def run_batch_pipeline(
                     for rec in chunk:
                         rec["note"] = f"번역 완료 ({trans_res.engine} / `{trans_res.model}`)"
                     chunk_success = True
+                    # 직전 페이지 번역 대사 마지막 8줄을 다음 묶음 문맥으로 유지
+                    recent_lines = [
+                        str(blk.get("translated", "")).strip()
+                        for rec in chunk
+                        for blk in rec["blocks"]
+                        if str(blk.get("translated", "")).strip()
+                    ]
+                    if recent_lines:
+                        prev_page_context = recent_lines[-8:]
                     break
                 except Exception as exc:
                     last_err = str(exc)
@@ -1453,11 +1546,19 @@ def run_batch_pipeline(
                             blocks=single_blocks,
                             image_path=str(rec["img_path"]),
                             save_output=False,
+                            previous_context=prev_page_context if prev_page_context else None,
                         )
                         s_map = {tb.id: (tb.translated, tb.style) for tb in single_res.blocks}
                         for blk in rec["blocks"]:
                             if blk["id"] in s_map:
                                 blk["translated"], blk["style"] = s_map[blk["id"]]
+                        recent_lines = [
+                            str(blk.get("translated", "")).strip()
+                            for blk in rec["blocks"]
+                            if str(blk.get("translated", "")).strip()
+                        ]
+                        if recent_lines:
+                            prev_page_context = recent_lines[-8:]
                         rec["note"] = f"개별 재시도 번역 완료 ({single_res.engine} / `{single_res.model}`)"
                     except Exception as exc2:
                         rec["note"] = f"번역 오류 → 원문 유지 (`{exc2 or last_err}`)"
@@ -1815,7 +1916,7 @@ def build_ui() -> gr.Blocks:
     default_style_fonts = resolve_style_fonts(DEFAULT_FONTS_DIR)
 
     sample_file = DEFAULT_SAMPLES_DIR / "test.png"
-    has_env_gemini_key = bool(os.getenv("GEMINI_API_KEY"))
+    has_env_gemini_key = _is_configured_gemini_key(os.getenv("GEMINI_API_KEY"))
 
     with gr.Blocks(title="NAZUNA v4.0.0 — Manga Auto Studio") as demo:
         state_session_id = gr.State(value=None)
@@ -2440,6 +2541,132 @@ def create_fastapi_app(demo: gr.Blocks) -> FastAPI:
         buf = io.BytesIO()
         pil_rgb.save(buf, format="JPEG", quality=88)
         return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode("utf-8")
+
+    def _decode_data_uri_bytes(data_uri: str) -> bytes:
+        raw = str(data_uri or "").strip()
+        if "," in raw:
+            raw = raw.split(",", 1)[1]
+        return base64.b64decode(raw)
+
+    @api.post("/api/editor/inpaint_patch")
+    def inpaint_editor_patch(req: EditorInpaintPatchRequest):
+        """
+        편집기 수동 지우개 브러시 보정 API:
+        - patch_mode="solid": 마스크 영역을 단색(흰색 또는 스포이드 추출색)으로 덮기
+        - patch_mode="lama": 마스크 영역만 기존 MangaInpainter(LaMa)로 부분 재인페인팅
+        - patch_mode="restore_image": Undo/Redo 시 이전 클린본 이미지로 복원
+        """
+        with _STORE_LOCK:
+            sess = _SESSION_STORE.get(req.session_id)
+            if not sess:
+                raise HTTPException(status_code=404, detail="세션 정보를 찾을 수 없습니다.")
+            if req.mode == "single":
+                entry = sess.get("single")
+                if not entry:
+                    raise HTTPException(status_code=404, detail="단일 페이지 데이터가 없습니다.")
+                cleaned_path = Path(entry["cleaned_path"])
+                final_path = Path(entry["final_path"])
+                blocks = list(entry["blocks"])
+                font_path = entry.get("font_path")
+                style_fonts = entry.get("style_fonts")
+                font_scale = float(entry.get("font_scale", 1.0))
+                stroke_width = int(entry.get("stroke_width", 2))
+                max_font_size = int(entry.get("max_font_size", 40))
+                zip_path = None
+                all_pages = None
+            else:
+                b_entry = sess.get("batch")
+                if not b_entry or not b_entry.get("pages"):
+                    raise HTTPException(status_code=404, detail="일괄 페이지 데이터가 없습니다.")
+                pages = b_entry["pages"]
+                if req.page_index < 0 or req.page_index >= len(pages):
+                    raise HTTPException(status_code=400, detail=f"잘못된 페이지 인덱스: {req.page_index}")
+                page_obj = pages[req.page_index]
+                cleaned_path = Path(page_obj["cleaned_path"])
+                final_path = Path(page_obj["final_path"])
+                blocks = list(page_obj["blocks"])
+                font_path = b_entry.get("font_path")
+                style_fonts = b_entry.get("style_fonts")
+                font_scale = float(b_entry.get("font_scale", 1.0))
+                stroke_width = int(b_entry.get("stroke_width", 2))
+                max_font_size = int(b_entry.get("max_font_size", 40))
+                zip_path = b_entry.get("zip_path")
+                all_pages = pages
+
+        if not cleaned_path.is_file():
+            raise HTTPException(status_code=404, detail="클린본 이미지를 찾을 수 없습니다.")
+
+        p_mode = str(req.patch_mode or "solid").strip().lower()
+        cleaned_bgr = _imread_unicode(cleaned_path)
+
+        if p_mode == "restore_image":
+            if not req.image_data_uri:
+                raise HTTPException(status_code=400, detail="복원할 image_data_uri가 비어 있습니다.")
+            img_bytes = _decode_data_uri_bytes(req.image_data_uri)
+            arr = np.frombuffer(img_bytes, dtype=np.uint8)
+            restored = cv2.imdecode(arr, cv2.IMREAD_COLOR)
+            if restored is None:
+                raise HTTPException(status_code=400, detail="복원 이미지 디코딩에 실패했습니다.")
+            if restored.shape[:2] != cleaned_bgr.shape[:2]:
+                restored = cv2.resize(
+                    restored,
+                    (cleaned_bgr.shape[1], cleaned_bgr.shape[0]),
+                    interpolation=cv2.INTER_LINEAR,
+                )
+            updated_bgr = restored
+        else:
+            if not req.mask_data_uri:
+                raise HTTPException(status_code=400, detail="마스크 이미지(mask_data_uri)가 필요합니다.")
+            mask_bytes = _decode_data_uri_bytes(req.mask_data_uri)
+            mask_arr = np.frombuffer(mask_bytes, dtype=np.uint8)
+            mask_u8 = cv2.imdecode(mask_arr, cv2.IMREAD_GRAYSCALE)
+            if mask_u8 is None:
+                raise HTTPException(status_code=400, detail="마스크 디코딩에 실패했습니다.")
+
+            hex_s = str(req.fill_color or "#FFFFFF").strip().lstrip("#")
+            if len(hex_s) == 6:
+                try:
+                    r_v, g_v, b_v = int(hex_s[0:2], 16), int(hex_s[2:4], 16), int(hex_s[4:6], 16)
+                    fill_bgr = (b_v, g_v, r_v)
+                except ValueError:
+                    fill_bgr = (255, 255, 255)
+            else:
+                fill_bgr = (255, 255, 255)
+
+            inpainter = _get_inpainter(force_lama=(p_mode == "lama"))
+            updated_bgr = inpainter.inpaint_patch(
+                image_bgr=cleaned_bgr,
+                mask_u8=mask_u8,
+                mode=("lama" if p_mode == "lama" else "solid"),
+                fill_bgr=fill_bgr,
+            )
+
+        _imwrite_unicode(cleaned_path, updated_bgr)
+
+        # 변경된 클린본 위에 기존 말풍선 재식자 및 배치 ZIP 즉시 갱신
+        typesetter = MangaTypesetter(
+            font_path=font_path if font_path else None,
+            font_scale=font_scale,
+            stroke_width=stroke_width,
+            max_font_size=max_font_size,
+            style_fonts=style_fonts,
+        )
+        typesetter.render(
+            cleaned_image_path=cleaned_path,
+            blocks=blocks,
+            output_path=final_path,
+            save_output=True,
+        )
+        if zip_path and all_pages:
+            _build_batch_zip(all_pages, Path(zip_path))
+
+        print(f"[EDITOR INPAINT PATCH] session={req.session_id}, mode={p_mode} 적용 완료 -> {cleaned_path}")
+        return {
+            "ok": True,
+            "patch_mode": p_mode,
+            "cleaned_data_uri": _encode_cleaned_data_uri(cleaned_path),
+            "message": "브러시 보정 완료!",
+        }
 
     @api.post("/api/editor/ai-replace")
     def ai_replace_editor_box(req: EditorAiReplaceRequest):

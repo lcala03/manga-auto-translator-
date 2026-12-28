@@ -4,9 +4,11 @@
 .env.*.local
 glossary.txt
 
-# Python 가상환경 및 캐시
+# Python 가상환경, 포터블 빌드 산출물 및 캐시
 .venv/
 venv/
+dist/
+build_cache/
 __pycache__/
 *.py[cod]
 *$py.class

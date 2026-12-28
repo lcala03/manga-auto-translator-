@@ -26,7 +26,78 @@ ICON_ICO_PATH = PROJECT_ROOT / "static" / "nazuna_icon.ico"
 if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
-from app import SESSIONS_ROOT, build_ui, create_fastapi_app
+# pythonw.exe(콘솔 없음) 실행 시 sys.stdout/stderr가 None이어서 uvicorn/print가 크래시하는 현상 방지
+# Program Files 등 읽기 전용 경로에서는 %LOCALAPPDATA%\NAZUNA\outputs 로 안전하게 기록
+if sys.stdout is None or sys.stderr is None:
+    _log_stream = None
+    for _cand_dir in (
+        PROJECT_ROOT / "outputs",
+        Path(os.getenv("LOCALAPPDATA") or Path.home()) / "NAZUNA" / "outputs",
+    ):
+        try:
+            _cand_dir.mkdir(parents=True, exist_ok=True)
+            _log_stream = open(_cand_dir / "nazuna_desktop.log", "a", encoding="utf-8", buffering=1)
+            break
+        except Exception:
+            continue
+    if _log_stream is None:
+        _log_stream = open(os.devnull, "w", encoding="utf-8")
+    if sys.stdout is None:
+        sys.stdout = _log_stream
+    if sys.stderr is None:
+        sys.stderr = _log_stream
+
+from app import SESSIONS_ROOT, build_ui, create_fastapi_app, ensure_first_run_files
+
+SPLASH_HTML = """<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8" />
+<style>
+  * { box-sizing: border-box; user-select: none; }
+  html, body {
+    margin: 0; padding: 0; height: 100%;
+    background: #f5f5f5;
+    background-image: radial-gradient(rgba(17,17,17,0.12) 1px, transparent 1px);
+    background-size: 8px 8px;
+    color: #111111;
+    font-family: "Pretendard", "Malgun Gothic", sans-serif;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .card {
+    background: #ffffff;
+    border: 2.5px solid #111111;
+    box-shadow: 8px 8px 0 #111111;
+    padding: 36px 44px;
+    max-width: 520px;
+    text-align: center;
+  }
+  h1 { margin: 0 0 6px; font-size: 32px; letter-spacing: 0.08em; }
+  .sub { font-size: 13px; color: #444444; margin-bottom: 24px; }
+  .spinner {
+    width: 34px; height: 34px; margin: 0 auto 18px;
+    border: 3.5px solid #e5e5e5; border-top-color: #111111;
+    border-radius: 50%; animation: spin 0.8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .msg { font-size: 14px; font-weight: 700; margin-bottom: 8px; }
+  .tip { font-size: 12px; color: #555555; line-height: 1.55; }
+</style>
+</head>
+<body>
+  <div class="card">
+    <h1>NAZUNA</h1>
+    <div class="sub">일본어 만화 자동 역식 스튜디오 v4.0.0</div>
+    <div class="spinner"></div>
+    <div class="msg">로컬 AI 서버를 준비하고 있습니다...</div>
+    <div class="tip">
+      최초 실행 시 무료 만화 폰트 및 AI 모델(RT-DETR · manga-ocr · LaMa)을<br />
+      자동으로 준비하므로 1~3분 정도 소요될 수 있습니다. 잠시만 기다려 주세요.
+    </div>
+  </div>
+</body>
+</html>
+"""
 
 
 def _set_windows_app_id() -> None:
@@ -107,6 +178,7 @@ def main() -> None:
     parser.add_argument("--height", type=int, default=920, help="앱 창 기본 높이 (기본값: 920)")
     args = parser.parse_args()
 
+    ensure_first_run_files()
     SESSIONS_ROOT.mkdir(parents=True, exist_ok=True)
     port = _find_free_port(args.port, args.host)
     url = f"http://{args.host}:{port}"
@@ -116,20 +188,24 @@ def main() -> None:
     print(f"  데스크톱 앱 서버 준비 중... ({url})")
     print("============================================================\n", flush=True)
 
-    demo = build_ui()
-    demo.queue(default_concurrency_limit=2)
-    fastapi_app = create_fastapi_app(demo)
+    server_holder: dict = {"server": None, "thread": None, "error": None}
 
-    config = uvicorn.Config(fastapi_app, host=args.host, port=port, log_level="warning")
-    server = uvicorn.Server(config)
+    def _start_backend() -> None:
+        try:
+            demo = build_ui()
+            demo.queue(default_concurrency_limit=2)
+            fastapi_app = create_fastapi_app(demo)
+            config = uvicorn.Config(fastapi_app, host=args.host, port=port, log_level="warning")
+            srv = uvicorn.Server(config)
+            server_holder["server"] = srv
+            srv.run()
+        except Exception as exc:
+            server_holder["error"] = str(exc)
+            print(f"[NAZUNA 오류] 백엔드 시작 실패: {exc}", flush=True)
 
-    server_thread = threading.Thread(target=server.run, daemon=True)
+    server_thread = threading.Thread(target=_start_backend, daemon=True)
+    server_holder["thread"] = server_thread
     server_thread.start()
-
-    if not _wait_for_server(url, timeout=30.0):
-        print("[NAZUNA 오류] 로컬 서버 시작 시간이 초과되었습니다.", flush=True)
-        server.should_exit = True
-        sys.exit(1)
 
     try:
         import webview
@@ -139,12 +215,16 @@ def main() -> None:
             "전용 앱 창을 사용하려면 `pip install pywebview`를 실행하세요.",
             flush=True,
         )
+        if not _wait_for_server(url, timeout=60.0):
+            print("[NAZUNA 오류] 로컬 서버 시작 시간이 초과되었습니다.", flush=True)
+            sys.exit(1)
         webbrowser.open(url)
         try:
             while server_thread.is_alive():
                 time.sleep(0.5)
         except KeyboardInterrupt:
-            server.should_exit = True
+            if server_holder["server"] is not None:
+                server_holder["server"].should_exit = True
         return
 
     _set_windows_app_id()
@@ -155,7 +235,7 @@ def main() -> None:
     window_title = "NAZUNA v4.0.0 — Manga Auto Studio"
     window = webview.create_window(
         title=window_title,
-        url=url,
+        html=SPLASH_HTML,
         width=args.width,
         height=args.height,
         min_size=(1024, 700),
@@ -170,9 +250,22 @@ def main() -> None:
             daemon=True,
         ).start()
 
+        def _wait_and_load() -> None:
+            if _wait_for_server(url, timeout=90.0):
+                try:
+                    window.load_url(url)
+                except Exception:
+                    pass
+            else:
+                err_msg = server_holder.get("error") or "로컬 서버 응답 시간이 초과되었습니다."
+                print(f"[NAZUNA 오류] {err_msg}", flush=True)
+
+        threading.Thread(target=_wait_and_load, daemon=True).start()
+
     def _on_closed() -> None:
         print("\n[NAZUNA] 앱 창이 닫혔습니다. 로컬 서버를 종료합니다...", flush=True)
-        server.should_exit = True
+        if server_holder["server"] is not None:
+            server_holder["server"].should_exit = True
 
     window.events.shown += _on_shown
     window.events.closed += _on_closed
@@ -185,7 +278,8 @@ def main() -> None:
         webview.start(debug=False, icon=icon_arg)
 
     # 창이 닫힌 뒤 백그라운드 서버와 프로세스를 깔끔하게 정리
-    server.should_exit = True
+    if server_holder["server"] is not None:
+        server_holder["server"].should_exit = True
     server_thread.join(timeout=2.0)
     os._exit(0)
 
